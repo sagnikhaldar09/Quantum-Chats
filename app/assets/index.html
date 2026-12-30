@@ -1,0 +1,3342 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src wss:;" />
+<title>Quantum Chats</title>
+<script src="mqtt.min.js"></script>
+<style>
+  :root, [data-theme="dark"] {
+    --bg: #0B1014; --surface: #131B21; --surface-2: #1C272F;
+    --border: rgba(255, 255, 255, 0.08); --text: #ECEFF1; --muted: #8696A0;
+    --accent: #25D366; --accent-fg: #071A0E; --accent-soft: rgba(37, 211, 102, 0.14);
+    --bubble-me: #005C4B; --bubble-me-text: #E9EDEF;
+    --bubble-peer: #1F2C34; --bubble-peer-text: #E9EDEF;
+    --tick-ack: #53BDEB; --pill-bg: rgba(22, 31, 38, 0.9);
+    --pill-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+    --danger: #F87171; --warn: #FACC15;
+  }
+  [data-theme="light"] {
+    --bg: #FFFFFF; --surface: #F3F5F7; --surface-2: #E8ECEF;
+    --border: rgba(0, 0, 0, 0.08); --text: #111827; --muted: #6B7280;
+    --accent: #229ED9; --accent-fg: #FFFFFF; --accent-soft: rgba(34, 158, 217, 0.12);
+    --bubble-me: #229ED9; --bubble-me-text: #FFFFFF;
+    --bubble-peer: #F1F4F7; --bubble-peer-text: #111827;
+    --tick-ack: #34C759; --pill-bg: rgba(255, 255, 255, 0.94);
+    --pill-shadow: 0 8px 28px rgba(15, 23, 42, 0.12);
+    --danger: #DC2626; --warn: #D97706;
+  }
+
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; height: 100%; width: 100%;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    overflow: hidden;
+  }
+
+  .screen { display: none; flex-direction: column; height: 100%; width: 100%; position: relative; }
+  .screen.active { display: flex; }
+
+  .onboard-wrap { margin: auto 22px; padding: 28px 22px; background: var(--surface); border: 1px solid var(--border); border-radius: 26px; }
+  .brand-badge { width: 48px; height: 48px; border-radius: 16px; background: var(--accent-soft); color: var(--accent); display: flex; align-items: center; justify-content: center; font-size: 22px; font-weight: 800; margin-bottom: 16px; }
+  h1 { margin: 0 0 6px; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
+  p.sub { margin: 0 0 18px; color: var(--muted); font-size: 13.5px; line-height: 1.5; }
+
+  input { width: 100%; padding: 13px 15px; border-radius: 16px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 14.5px; outline: none; }
+  input:focus { border-color: var(--accent); }
+
+  .btn { width: 100%; margin-top: 10px; padding: 13px; border-radius: 16px; border: none; font-size: 14.5px; font-weight: 600; background: var(--accent); color: var(--accent-fg); cursor: pointer; }
+  .btn:active { transform: scale(0.98); }
+  .btn.ghost { background: var(--surface-2); color: var(--text); }
+  .btn.danger { background: rgba(248,113,113,0.14); color: var(--danger); }
+
+  .top-header { padding: 14px 18px 8px; display: flex; align-items: center; justify-content: space-between; }
+  .app-title { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; color: var(--text); display: flex; align-items: center; gap: 8px; }
+  [data-theme="light"] .app-title { color: var(--accent); }
+  .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+  .live-dot.ok { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+  .mode-chip {
+    font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em;
+    padding: 3px 8px; border-radius: 10px;
+    background: var(--accent-soft); color: var(--accent);
+    text-transform: uppercase;
+  }
+  .seg-ctrl {
+    display: flex; gap: 6px; padding: 4px; margin-top: 10px;
+    background: var(--bg); border-radius: 14px; border: 1px solid var(--border);
+  }
+  .seg-btn {
+    flex: 1; padding: 9px 10px; border-radius: 10px; border: none;
+    background: transparent; color: var(--muted);
+    font-size: 12.5px; font-weight: 700; cursor: pointer;
+    transition: background 0.18s ease, color 0.18s ease;
+  }
+  .seg-btn.active {
+    background: var(--accent); color: var(--accent-fg);
+  }
+
+  .search-wrap { padding: 4px 16px 10px; }
+  .search-bar { display: flex; align-items: center; gap: 10px; background: var(--surface); border-radius: 24px; padding: 0 16px; height: 44px; }
+  .search-bar svg { width: 18px; height: 18px; stroke: var(--muted); flex-shrink: 0; }
+  .search-bar input { border: none; background: transparent; padding: 0; height: 100%; font-size: 15px; }
+
+  .tab-pane { display: none; flex: 1; overflow-y: auto; padding-bottom: 96px; }
+  .tab-pane.active { display: block; }
+
+  .chat-row { display: flex; align-items: center; gap: 13px; padding: 11px 16px; cursor: pointer; }
+  .chat-row:active { background: var(--surface); }
+  .avatar { width: 50px; height: 50px; border-radius: 50%; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-size: 18px; font-weight: 700; color: #FFF; user-select: none; position: relative; }
+  .av-group { background: #6366F1; }
+  .av-online { position: absolute; right: 1px; bottom: 1px; width: 12px; height: 12px; border-radius: 50%; background: var(--accent); border: 2px solid var(--bg); }
+
+  .row-body { flex: 1; min-width: 0; }
+  .row-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .row-name { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row-time { font-size: 12px; color: var(--muted); flex-shrink: 0; }
+  .row-time.unread { color: var(--accent); font-weight: 600; }
+  .row-bottom { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 3px; }
+  .row-preview { font-size: 14px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 4px; }
+  .badge { min-width: 21px; height: 21px; padding: 0 6px; border-radius: 11px; background: var(--accent); color: var(--accent-fg); font-size: 11.5px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .tick { font-size: 12px; font-weight: 700; }
+  .tick.ack { color: var(--tick-ack); }
+  .tick.queued { color: var(--warn); }
+  .empty-hint { text-align: center; color: var(--muted); font-size: 13.5px; padding: 48px 28px; line-height: 1.55; }
+
+  .fab { position: fixed; right: 18px; bottom: 88px; z-index: 20; width: 56px; height: 56px; border-radius: 18px; border: none; background: var(--accent); color: var(--accent-fg); box-shadow: 0 6px 20px rgba(0,0,0,0.28); display: flex; align-items: center; justify-content: center; font-size: 28px; cursor: pointer; }
+  [data-theme="light"] .fab { border-radius: 50%; }
+  .fab:active { transform: scale(0.92); }
+
+  .bottom-pill { position: fixed; left: 16px; right: 16px; bottom: 14px; z-index: 30; height: 62px; border-radius: 32px; background: var(--pill-bg); border: 1px solid var(--border); box-shadow: var(--pill-shadow); backdrop-filter: blur(18px); display: flex; align-items: center; justify-content: space-around; padding: 4px 8px; }
+  .nav-item { flex: 1; height: 50px; border-radius: 26px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; color: var(--muted); font-size: 11px; font-weight: 600; cursor: pointer; }
+  .nav-item svg { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-width: 2; }
+  .nav-item.active { color: var(--accent); background: var(--accent-soft); }
+
+  .chat-header { padding: 10px 12px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 10px; background: var(--bg); }
+  .hdr-btn { width: 38px; height: 38px; border-radius: 50%; border: none; background: transparent; color: var(--text); display: flex; align-items: center; justify-content: center; font-size: 20px; cursor: pointer; flex-shrink: 0; }
+  .hdr-avatar { width: 38px; height: 38px; font-size: 15px; }
+  .hdr-info { flex: 1; min-width: 0; cursor: pointer; }
+  .hdr-name { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hdr-sub { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .link-pill { padding: 6px 12px; border-radius: 16px; border: none; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 700; cursor: pointer; flex-shrink: 0; }
+
+  #messages { flex: 1; overflow-y: auto; padding: 14px 12px; display: flex; flex-direction: column; gap: 7px; }
+  .msg { max-width: 82%; padding: 9px 13px; border-radius: 18px; font-size: 14.5px; line-height: 1.4; word-wrap: break-word; user-select: none; -webkit-user-select: none; }
+  .msg.me { align-self: flex-end; background: var(--bubble-me); color: var(--bubble-me-text); border-bottom-right-radius: 5px; }
+  .msg.peer { align-self: flex-start; background: var(--bubble-peer); color: var(--bubble-peer-text); border-bottom-left-radius: 5px; }
+  .msg.sys { align-self: center; max-width: 92%; background: var(--surface); color: var(--muted); font-size: 11.5px; text-align: center; padding: 5px 12px; border-radius: 12px; margin: 4px 0; }
+  .msg.alert { align-self: center; max-width: 92%; background: rgba(248,113,113,0.14); color: var(--danger); font-size: 12px; text-align: center; padding: 8px 12px; border-radius: 12px; }
+  .sender-tag { font-size: 11.5px; font-weight: 700; color: var(--accent); margin-bottom: 2px; }
+  .meta { font-size: 10.5px; opacity: 0.72; margin-top: 3px; display: flex; justify-content: flex-end; align-items: center; gap: 4px; }
+
+  .msg img.thumb { max-width: 100%; max-height: 240px; border-radius: 12px; display: block; margin-bottom: 6px; cursor: pointer; }
+  .file-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 12px; background: rgba(0,0,0,0.14); font-size: 12.5px; cursor: pointer; }
+  .file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .save-mini { padding: 5px 9px; border-radius: 9px; border: none; background: var(--accent); color: var(--accent-fg); font-size: 11px; font-weight: 700; flex-shrink: 0; cursor: pointer; }
+
+  .composer { padding: 8px 10px 12px; border-top: 1px solid var(--border); display: flex; gap: 8px; align-items: center; background: var(--bg); }
+  .composer input[type="text"] { flex: 1; border-radius: 24px; padding: 11px 16px; background: var(--surface); border: none; }
+  .c-btn { width: 44px; height: 44px; border-radius: 50%; border: none; background: var(--surface); color: var(--text); font-size: 20px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; cursor: pointer; }
+  .c-btn.send { background: var(--accent); color: var(--accent-fg); font-weight: 700; }
+
+  .settings-wrap { padding: 8px 16px 24px; }
+  .profile-card { display: flex; align-items: center; gap: 14px; padding: 16px; border-radius: 20px; background: var(--surface); margin-bottom: 14px; cursor: pointer; }
+  .s-group { background: var(--surface); border-radius: 20px; padding: 4px 16px; margin-bottom: 14px; }
+  .s-sec-title { font-size: 13px; font-weight: 700; color: var(--accent); padding: 12px 0 4px; }
+  .s-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 13px 0; border-bottom: 1px solid var(--border); }
+  .s-row:last-child { border-bottom: none; }
+  .s-row.clickable { cursor: pointer; justify-content: flex-start; }
+  .s-icon { width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #FFF; font-size: 15px; font-weight: 700; flex-shrink: 0; }
+  .s-title { font-size: 14.5px; font-weight: 600; }
+  .s-desc { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .version-footer { text-align: center; color: var(--muted); font-size: 12px; padding: 12px 0 8px; line-height: 1.5; }
+
+  .toggle { width: 48px; height: 28px; border-radius: 14px; background: var(--surface-2); position: relative; flex-shrink: 0; cursor: pointer; transition: background 0.2s; }
+  .toggle.on { background: var(--accent); }
+  .toggle::after { content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #FFF; transition: transform 0.2s; box-shadow: 0 1px 3px rgba(0,0,0,0.25); }
+  .toggle.on::after { transform: translateX(20px); }
+
+  .field-lbl { font-size: 12px; color: var(--muted); margin: 10px 0 4px; display: block; }
+  .row-2 { display: flex; gap: 8px; }
+
+  .modal-bg { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.62); z-index: 60; align-items: flex-end; }
+  .modal-bg.open { display: flex; }
+  .sheet { width: 100%; max-height: 85vh; overflow-y: auto; background: var(--bg); border-top: 1px solid var(--border); border-radius: 26px 26px 0 0; padding: 20px 18px 28px; }
+  .sheet-hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+  .sheet-title { font-size: 18px; font-weight: 700; }
+  .safety-box { font-family: monospace; font-size: 22px; letter-spacing: 0.14em; text-align: center; padding: 16px; border-radius: 16px; background: var(--surface); margin: 12px 0; color: var(--accent); font-weight: 700; }
+  .member-pill { padding: 10px 12px; border-radius: 14px; background: var(--surface); font-size: 13.5px; margin-bottom: 7px; display: flex; flex-direction: column; gap: 6px; }
+  .member-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .member-badges { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .role-chip { font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 6px; text-transform: uppercase; letter-spacing: 0.03em; }
+  .role-owner { background: rgba(250, 204, 21, 0.18); color: var(--warn); }
+  .role-op { background: var(--accent-soft); color: var(--accent); }
+  .role-ban { background: rgba(248, 113, 113, 0.18); color: var(--danger); }
+  .member-acts { display: flex; gap: 6px; flex-wrap: wrap; }
+  .act-mini { padding: 5px 10px; border-radius: 9px; border: none; background: var(--surface-2); color: var(--text); font-size: 11.5px; font-weight: 700; cursor: pointer; }
+  .act-mini.op { background: var(--accent-soft); color: var(--accent); }
+  .act-mini.ban { background: rgba(248, 113, 113, 0.16); color: var(--danger); }
+  .ban-bar { display: none; padding: 12px 16px; text-align: center; background: rgba(248, 113, 113, 0.14); color: var(--danger); font-size: 13px; font-weight: 600; border-top: 1px solid var(--border); }
+  .invite-card { padding: 10px 11px; border-radius: 13px; background: rgba(0, 0, 0, 0.16); display: flex; flex-direction: column; gap: 6px; }
+  [data-theme="light"] .invite-card { background: rgba(0, 0, 0, 0.06); }
+  .invite-card-title { font-weight: 700; font-size: 13.5px; }
+  .invite-card-sub { font-size: 11.5px; opacity: 0.8; }
+  .nav-item { position: relative; }
+  .nav-badge { position: absolute; top: 6px; right: 24%; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: var(--accent-fg); font-size: 10px; font-weight: 800; display: none; align-items: center; justify-content: center; }
+
+  .doc-block { margin-bottom: 14px; }
+  .doc-h { font-size: 14.5px; font-weight: 700; margin-bottom: 4px; color: var(--text); }
+  .doc-p { font-size: 13.5px; color: var(--muted); line-height: 1.55; margin: 0; }
+  .doc-list { margin: 4px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+  .doc-list li { margin-bottom: 3px; }
+  .mode-card {
+    background: var(--bg); border: 1px solid var(--border);
+    border-radius: 14px; padding: 11px 12px; margin-top: 8px;
+  }
+  .mode-card.pqc-banner {
+    background: var(--accent-soft); border-color: transparent;
+  }
+  .mode-card-title { font-size: 13px; font-weight: 700; color: var(--text); margin-bottom: 4px; display: flex; justify-content: space-between; align-items: center; }
+  .mode-card.pqc-banner .mode-card-title { color: var(--accent); margin-bottom: 2px; }
+  .ob-scroll { max-height: 92vh; overflow-y: auto; margin: auto 18px; padding: 22px 18px; }
+  .ob-tag { font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 8px; background: var(--surface-2); color: var(--text); }
+  .ob-link { display: inline-block; margin-top: 10px; font-size: 12.5px; font-weight: 600; color: var(--accent); cursor: pointer; text-decoration: none; }
+  .nerd-term { font-family: monospace; font-size: 12.5px; color: var(--accent); font-weight: 700; }
+  .manual-overlay {
+    display: none; position: fixed; inset: 0; z-index: 55;
+    background: var(--bg); flex-direction: column;
+    justify-content: center; padding: 12px 0;
+  }
+  .manual-overlay.open { display: flex; }
+  .p2p-hero {
+    background: var(--accent-soft);
+    border: 1px solid rgba(37, 211, 102, 0.25);
+    border-radius: 16px;
+    padding: 12px 14px;
+    margin: 10px 0 12px;
+  }
+  [data-theme="light"] .p2p-hero { border-color: rgba(34, 158, 217, 0.25); }
+  .p2p-hero-title {
+    font-size: 14.5px; font-weight: 800; color: var(--accent);
+    letter-spacing: -0.01em; margin-bottom: 3px;
+  }
+  .p2p-hero-sub { font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+  .acc-list {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    overflow: hidden;
+  }
+  .acc-item { border-bottom: 1px solid var(--border); }
+  .acc-item:last-child { border-bottom: none; }
+  .acc-sum {
+    list-style: none;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 12px 13px;
+    cursor: pointer;
+    user-select: none; -webkit-user-select: none;
+  }
+  .acc-sum::-webkit-details-marker { display: none; }
+  .acc-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .acc-title { font-size: 13.5px; font-weight: 700; color: var(--text); }
+  .acc-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .acc-chev {
+    font-size: 15px; color: var(--muted); font-weight: 700;
+    transition: transform 0.18s ease; display: inline-block;
+  }
+  .acc-item[open] .acc-chev { transform: rotate(90deg); color: var(--accent); }
+  .acc-body {
+    padding: 0 13px 12px;
+    font-size: 12.5px; color: var(--muted); line-height: 1.5;
+  }
+  .acc-body b { color: var(--text); }
+  .acc-hint { font-size: 11px; color: var(--muted); margin: 0 0 6px 2px; }
+
+  .preview-overlay { display: none; position: fixed; inset: 0; z-index: 80; background: rgba(5, 7, 10, 0.96); flex-direction: column; }
+  .preview-overlay.open { display: flex; }
+  .preview-top { padding: 14px 16px; display: flex; align-items: center; justify-content: space-between; gap: 10px; border-bottom: 1px solid rgba(255,255,255,0.1); color: #FFF; }
+  .preview-meta { flex: 1; min-width: 0; }
+  .preview-name { font-size: 14.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .preview-size { font-size: 11.5px; color: #9CA3AF; }
+  .preview-body { flex: 1; display: flex; align-items: center; justify-content: center; overflow: auto; padding: 16px; }
+  .preview-body { touch-action: none; }
+  .preview-body img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 8px; transform-origin: center center; transition: transform 0.08s ease-out; user-select: none; -webkit-user-drag: none; }
+  .preview-body video { max-width: 100%; max-height: 100%; border-radius: 10px; background: #000; }
+  .vid-thumb-wrap { position: relative; border-radius: 12px; overflow: hidden; margin-bottom: 6px; background: #000; cursor: pointer; max-height: 240px; display: flex; align-items: center; justify-content: center; }
+  .vid-thumb-wrap video { width: 100%; max-height: 240px; object-fit: cover; display: block; pointer-events: none; }
+  .vid-play-btn { position: absolute; width: 52px; height: 52px; border-radius: 50%; background: rgba(0,0,0,0.62); color: #FFF; font-size: 22px; display: flex; align-items: center; justify-content: center; backdrop-filter: blur(4px); border: 2px solid rgba(255,255,255,0.85); }
+  .voice-box { display: flex; align-items: center; gap: 10px; min-width: 205px; padding: 4px 2px; }
+  .voice-play { width: 38px; height: 38px; border-radius: 50%; border: none; background: var(--accent); color: var(--accent-fg); font-size: 15px; font-weight: 800; display: flex; align-items: center; justify-content: center; flex-shrink: 0; cursor: pointer; }
+  .voice-mid { flex: 1; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+  .voice-bar-bg { width: 100%; height: 5px; border-radius: 3px; background: rgba(255,255,255,0.22); overflow: hidden; }
+  [data-theme="light"] .msg.peer .voice-bar-bg { background: rgba(0,0,0,0.14); }
+  .voice-bar-fill { width: 0%; height: 100%; background: var(--accent); border-radius: 3px; transition: width 0.1s linear; }
+  .voice-dur { font-size: 11px; opacity: 0.8; font-family: monospace; }
+  .rec-bar { display: none; padding: 8px 12px 12px; border-top: 1px solid var(--border); background: var(--bg); align-items: center; gap: 10px; }
+  .rec-bar.active { display: flex; }
+  .rec-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--danger); animation: pulseRec 1s infinite; }
+  @keyframes pulseRec { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+  .rec-timer { flex: 1; font-size: 14.5px; font-weight: 700; font-family: monospace; color: var(--text); }
+  .ui-ico { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; display: block; flex-shrink: 0; }
+  .ui-ico.sm { width: 16px; height: 16px; stroke-width: 2.3; }
+  .ui-ico.lg { width: 24px; height: 24px; stroke-width: 2.5; }
+  .xfer-bar { display: none; padding: 8px 14px; background: var(--surface); border-top: 1px solid var(--border); flex-direction: column; gap: 5px; }
+  .xfer-bar.active { display: flex; }
+  .xfer-top { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 600; color: var(--text); gap: 8px; }
+  .xfer-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .xfer-pct { color: var(--accent); font-family: monospace; font-weight: 700; flex-shrink: 0; }
+  .xfer-track { width: 100%; height: 5px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+  .xfer-fill { width: 0%; height: 100%; border-radius: 3px; background: var(--accent); transition: width 0.12s linear; }
+  .preview-text-box { width: 100%; max-height: 100%; overflow: auto; padding: 16px; border-radius: 14px; background: #111827; color: #E5E7EB; font-family: monospace; font-size: 12.5px; white-space: pre-wrap; word-break: break-word; }
+  .preview-file-card { text-align: center; color: #E5E7EB; padding: 28px 20px; background: rgba(255,255,255,0.06); border-radius: 20px; width: 100%; max-width: 320px; }
+  .preview-actions { padding: 14px 18px 24px; display: flex; gap: 10px; border-top: 1px solid rgba(255,255,255,0.1); }
+  .toast { position: fixed; left: 50%; bottom: 92px; transform: translateX(-50%); background: rgba(17, 24, 39, 0.94); color: #FFF; padding: 10px 16px; border-radius: 20px; font-size: 13px; font-weight: 500; z-index: 99; display: none; box-shadow: 0 4px 16px rgba(0,0,0,0.35); white-space: nowrap; }
+</style>
+</head>
+<body>
+
+<!-- ONBOARDING -->
+<div id="screen-onboard" class="screen">
+  <div class="onboard-wrap ob-scroll">
+    <div class="brand-badge" style="margin-bottom:10px">Q</div>
+    <h1>Quantum Chats</h1>
+
+    <div class="p2p-hero">
+      <div class="p2p-hero-title">Messages travel directly phone-to-phone.</div>
+      <div class="p2p-hero-sub">Zero accounts or phone numbers. Post-quantum encrypted on-device before anything leaves your phone.</div>
+    </div>
+
+    <div class="acc-hint">Tap any point for details:</div>
+    <div class="acc-list" data-acc-group="ob">
+      <details class="acc-item" name="qmesh-ob">
+        <summary class="acc-sum">
+          <div class="acc-left"><span class="acc-title">Post-Quantum E2EE</span></div>
+          <div class="acc-right"><span class="ob-tag">Both Modes</span><span class="acc-chev">›</span></div>
+        </summary>
+        <div class="acc-body">Sealed on-device with hybrid post-quantum encryption before sending. Neither your ISP nor any relay can read or forge messages.</div>
+      </details>
+
+      <details class="acc-item" name="qmesh-ob">
+        <summary class="acc-sum">
+          <div class="acc-left"><span class="acc-title">P2P-Only Mode</span></div>
+          <div class="acc-right"><span class="ob-tag">Extra Privacy</span><span class="acc-chev">›</span></div>
+        </summary>
+        <div class="acc-body"><b>Pros:</b> Direct phone-to-phone WebRTC with zero middle server storing offline drops.<br/><b>Cons:</b> Both phones must be open to sync live, and peers see each other's IP during handshake.</div>
+      </details>
+
+      <details class="acc-item" name="qmesh-ob">
+        <summary class="acc-sum">
+          <div class="acc-left"><span class="acc-title">Relay Mode</span></div>
+          <div class="acc-right"><span class="ob-tag">Default</span><span class="acc-chev">›</span></div>
+        </summary>
+        <div class="acc-body"><b>Pros:</b> Delivers even when your friend closes the app (12h encrypted dropbox, no background battery warning).<br/><b>Cons:</b> Relay temporarily holds locked ciphertext and sees metadata (IP, size, time).</div>
+      </details>
+
+      <details class="acc-item" name="qmesh-ob">
+        <summary class="acc-sum">
+          <div class="acc-left"><span class="acc-title">VPN for Anonymity</span></div>
+          <div class="acc-right"><span class="ob-tag">IP Only</span><span class="acc-chev">›</span></div>
+        </summary>
+        <div class="acc-body">Use a trusted VPN to hide your IP from ISPs, relays, and peers. A VPN <b>only masks your IP</b>—Quantum Chats already handles encryption.</div>
+      </details>
+    </div>
+
+    <div style="margin-top:14px">
+      <input id="username-input" placeholder="Choose your username" maxlength="20" autocomplete="off" />
+      <button class="btn" onclick="saveUsername()">Start Encrypted Vault</button>
+    </div>
+    <div style="text-align:center">
+      <span class="ob-link" onclick="openDocModal('nerds')">Technical terms for nerds →</span>
+    </div>
+  </div>
+</div>
+
+<!-- MAIN SHELL -->
+<div id="screen-main" class="screen">
+  <div class="top-header">
+    <div class="app-title">
+      <span id="main-title">Quantum Chats</span>
+      <span class="live-dot" id="sig-dot"></span>
+    </div>
+    <span class="mode-chip" id="hdr-mode-chip" onclick="switchTab('settings')">RELAY</span>
+  </div>
+
+  <div class="search-wrap" id="search-container">
+    <div class="search-bar">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <input id="search-input" placeholder="Search chats or groups" oninput="renderLists()" />
+    </div>
+  </div>
+
+  <div id="pane-chats" class="tab-pane active"></div>
+  <div id="pane-groups" class="tab-pane"></div>
+
+  <div id="pane-settings" class="tab-pane">
+    <div class="settings-wrap">
+      <div class="profile-card" onclick="copyMyInvite()">
+        <div class="avatar" style="background:var(--accent)" id="profile-av">U</div>
+        <div class="row-body">
+          <div class="row-name" id="profile-handle">user#0000</div>
+          <div class="s-desc" id="profile-copy-hint">Tap to copy Zero-TOFU Invite Token</div>
+        </div>
+      </div>
+
+      <div class="s-group">
+        <div class="s-row">
+          <div><div class="s-title">Light Mode</div><div class="s-desc">Switch between crisp Light &amp; Dark themes</div></div>
+          <div id="toggle-theme" class="toggle" onclick="toggleTheme()"></div>
+        </div>
+        <div class="s-row" style="flex-direction:column;align-items:stretch;gap:4px">
+          <div class="s-title">Connection Privacy Mode</div>
+          <div class="s-desc" id="mode-desc">Relay Mode: 12h encrypted dropbox when peers are offline.</div>
+          <div class="seg-ctrl">
+            <button class="seg-btn" id="btn-mode-p2p" onclick="setPrivacyMode(false)">P2P-Only</button>
+            <button class="seg-btn" id="btn-mode-relay" onclick="setPrivacyMode(true)">Relay Mode</button>
+          </div>
+        </div>
+        <div class="s-row">
+          <div><div class="s-title">Instant Message Receive</div><div class="s-desc">Get alerts even when closed (Relay Mode only; shows Active apps)</div></div>
+          <div id="toggle-bg" class="toggle" onclick="toggleBgService()"></div>
+        </div>
+        <div class="s-row">
+          <div><div class="s-title">Allow Screenshots</div><div class="s-desc">OFF by default (FLAG_SECURE). Recents stays blank.</div></div>
+          <div id="toggle-ss" class="toggle" onclick="toggleScreenshots()"></div>
+        </div>
+        <div class="s-row">
+          <div><div class="s-title">Encrypted Outbox</div><div class="s-desc" id="outbox-stat">0 messages waiting for peers</div></div>
+        </div>
+      </div>
+
+      <div class="s-group">
+        <div class="s-sec-title">About &amp; Security</div>
+        <div class="s-row clickable" onclick="openUserManual()">
+          <div class="s-icon" style="background:#14B8A6"><svg class="ui-ico sm" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></div>
+          <div class="row-body"><div class="s-title">User Manual</div><div class="s-desc">View the full intro guide (screenshots allowed when enabled)</div></div>
+        </div>
+        <div class="s-row clickable" onclick="openDocModal('how')">
+          <div class="s-icon" style="background:#0EA5E9">?</div>
+          <div class="row-body"><div class="s-title">How Quantum Chats Works</div><div class="s-desc">Auto P2P tunnels, outbox &amp; group mesh sync</div></div>
+        </div>
+        <div class="s-row clickable" onclick="openDocModal('security')">
+          <div class="s-icon" style="background:#8B5CF6">★</div>
+          <div class="row-body"><div class="s-title">Security &amp; Encryption</div><div class="s-desc">ML-KEM-768 + X25519, DH Ratchet &amp; Keystore Vault</div></div>
+        </div>
+        <div class="s-row clickable" onclick="openDocModal('modes')">
+          <div class="s-icon" style="background:#10B981">⇄</div>
+          <div class="row-body"><div class="s-title">Relay Mode vs P2P-Only</div><div class="s-desc">Pros, cons, PQC safety &amp; VPN anonymity tip</div></div>
+        </div>
+        <div class="s-row clickable" onclick="openDocModal('nerds')">
+          <div class="s-icon" style="background:#F59E0B">&lt;/&gt;</div>
+          <div class="row-body"><div class="s-title">Technical Terms for Nerds</div><div class="s-desc">ML-KEM-768, X25519, Ed25519, WebRTC &amp; Vault specs</div></div>
+        </div>
+        <div class="s-row clickable" onclick="openDocModal('disclaimer')">
+          <div class="s-icon" style="background:#22C55E">✓</div>
+          <div class="row-body"><div class="s-title">Privacy Policy &amp; Disclaimer</div><div class="s-desc">Zero message servers &amp; software usage notice</div></div>
+        </div>
+      </div>
+
+      <div class="s-group" style="padding-bottom:14px">
+        <span class="field-lbl">MQTT WSS Broker (Signaling)</span>
+        <input id="cfg-broker" placeholder="wss://broker.emqx.io:8084/mqtt" />
+        <span class="field-lbl">TURN Relay (Optional, for strict 5G/CGNAT)</span>
+        <input id="cfg-turn-url" placeholder="turn:server:3478" />
+        <div class="row-2" style="margin-top:6px">
+          <input id="cfg-turn-user" placeholder="TURN user" />
+          <input id="cfg-turn-pass" placeholder="TURN pass" type="password" />
+        </div>
+        <button class="btn ghost" onclick="saveNetSettings()">Save Network Config</button>
+      </div>
+
+      <button class="btn danger" onclick="confirmPanicWipe()">Panic Wipe Vault &amp; Exit</button>
+
+      <div class="version-footer">
+        Quantum Chats for Android v6.2<br/>
+        NIST ML-KEM-768 + X25519 · Ed25519 · AES-256-GCM
+      </div>
+    </div>
+  </div>
+
+  <button class="fab" id="main-fab" onclick="openNewModal()"><svg class="ui-ico lg" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
+
+  <div class="bottom-pill">
+    <div class="nav-item active" id="nav-chats" onclick="switchTab('chats')">
+      <span class="nav-badge" id="badge-chats"></span>
+      <svg viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+      <span>Chats</span>
+    </div>
+    <div class="nav-item" id="nav-groups" onclick="switchTab('groups')">
+      <span class="nav-badge" id="badge-groups"></span>
+      <svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      <span>Groups</span>
+    </div>
+    <div class="nav-item" id="nav-settings" onclick="switchTab('settings')">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      <span>Settings</span>
+    </div>
+  </div>
+</div>
+
+<!-- THREAD / GROUP SCREEN -->
+<div id="screen-chat" class="screen">
+  <div class="chat-header">
+    <button class="hdr-btn" onclick="goBackHome()"><svg class="ui-ico" viewBox="0 0 24 24"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg></button>
+    <div class="avatar hdr-avatar" id="chat-av">P</div>
+    <div class="hdr-info" onclick="openChatInfoModal()">
+      <div class="hdr-name" id="chat-title">peer#0000</div>
+      <div class="hdr-sub" id="chat-sub">Auto-syncing...</div>
+    </div>
+    <button class="link-pill" id="chat-action-btn" style="display:none" onclick="triggerActiveAction()">Retry</button>
+  </div>
+
+  <div id="messages"></div>
+
+  <div class="ban-bar" id="chat-ban-bar">You are banned from this group by an operator.</div>
+  <div class="xfer-bar" id="xfer-bar">
+    <div class="xfer-top"><span class="xfer-name" id="xfer-name">Transferring...</span><span class="xfer-pct" id="xfer-pct">0%</span></div>
+    <div class="xfer-track"><div class="xfer-fill" id="xfer-fill"></div></div>
+  </div>
+  <div class="rec-bar" id="rec-bar">
+    <button class="c-btn" style="color:var(--danger)" onclick="cancelVoiceRec()"><svg class="ui-ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+    <span class="rec-dot"></span>
+    <span class="rec-timer" id="rec-timer">0:00 · Recording...</span>
+    <button class="c-btn send" onclick="stopAndSendVoice()"><svg class="ui-ico" viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg></button>
+  </div>
+  <div class="composer" id="chat-composer">
+    <input type="file" id="file-picker" style="display:none" onchange="handleFilePicked(event)" />
+    <button class="c-btn" id="attach-btn" onclick="document.getElementById('file-picker').click()"><svg class="ui-ico" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>
+    <input type="text" id="msg-input" placeholder="Message" oninput="syncComposerBtn()" onkeydown="if(event.key==='Enter')sendText()" />
+    <button class="c-btn send" id="send-or-mic-btn" onclick="onSendOrMicClick()"><svg class="ui-ico" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="8" y1="22" x2="16" y2="22"/></svg></button>
+  </div>
+</div>
+
+<!-- NEW CHAT / GROUP MODAL -->
+<div id="new-modal" class="modal-bg" onclick="if(event.target===this)closeModal('new-modal')">
+  <div class="sheet">
+    <div class="sheet-hdr">
+      <span class="sheet-title">New Connection</span>
+      <button class="link-pill" onclick="closeModal('new-modal')">Close</button>
+    </div>
+
+    <span class="field-lbl">Direct Chat (Paste peer#xxxx or qmesh:// invite)</span>
+    <input id="inp-direct" placeholder="name#xxxx or qmesh://..." autocomplete="off" />
+    <button class="btn" onclick="startDirectFromModal()">Open Direct Chat</button>
+
+    <span class="field-lbl" style="margin-top:18px">Create P2P Mesh Group</span>
+    <input id="inp-group-name" placeholder="Group name (e.g. Study Squad)" maxlength="32" />
+    <button class="btn ghost" onclick="createGroupFromModal()">Create Group &amp; Copy Invite</button>
+
+    <span class="field-lbl" style="margin-top:18px">Join Group (Paste qmesh-grp:// token)</span>
+    <input id="inp-group-join" placeholder="qmesh-grp://..." autocomplete="off" />
+    <button class="btn ghost" onclick="joinGroupFromModal()">Join Group</button>
+  </div>
+</div>
+
+<!-- MESSAGE ACTION SHEET (Long-press to Copy / Delete for Me / Delete for Everyone) -->
+<div id="msg-modal" class="modal-bg" onclick="if(event.target===this)closeModal('msg-modal')">
+  <div class="sheet">
+    <div class="sheet-hdr">
+      <span class="sheet-title">Message</span>
+      <button class="link-pill" onclick="closeModal('msg-modal')">Cancel</button>
+    </div>
+    <div id="msg-modal-body"></div>
+  </div>
+</div>
+
+<!-- INFO / DOCS MODAL -->
+<div id="info-modal" class="modal-bg" onclick="if(event.target===this)closeModal('info-modal')">
+  <div class="sheet">
+    <div class="sheet-hdr">
+      <span class="sheet-title" id="info-title">Info</span>
+      <button class="link-pill" onclick="closeModal('info-modal')">Done</button>
+    </div>
+    <div id="info-body"></div>
+  </div>
+</div>
+
+
+<!-- USER MANUAL OVERLAY (Exact replica of first-launch popup) -->
+<div id="manual-overlay" class="manual-overlay" onclick="if(event.target===this)closeUserManual()">
+  <div class="onboard-wrap ob-scroll">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:4px">
+      <div class="brand-badge" style="margin-bottom:10px">Q</div>
+      <button class="link-pill" onclick="closeUserManual()">Close</button>
+    </div>
+    <h1>Quantum Chats</h1>
+
+    <div class="p2p-hero">
+      <div class="p2p-hero-title">Messages travel directly phone-to-phone.</div>
+      <div class="p2p-hero-sub">Zero accounts or phone numbers. Post-quantum encrypted on-device before anything leaves your phone.</div>
+    </div>
+
+    <div class="acc-hint">Tap any point for details:</div>
+    <div class="acc-list" data-acc-group="man">
+      <details class="acc-item" name="qmesh-man">
+        <summary class="acc-sum">
+          <div class="acc-left"><span class="acc-title">Post-Quantum E2EE</span></div>
+          <div class="acc-right"><span class="ob-tag">Both Modes</span><span class="acc-chev">›</span></div>
+        </summary>
+        <div class="acc-body">Sealed on-device with hybrid post-quantum encryption before sending. Neither your ISP nor any relay can read or forge messages.</div>
+      </details>
+
+      <details class="acc-item" name="qmesh-man">
+        <summary class="acc-sum">
+          <div class="acc-left"><span class="acc-title">P2P-Only Mode</span></div>
+          <div class="acc-right"><span class="ob-tag">Extra Privacy</span><span class="acc-chev">›</span></div>
+        </summary>
+        <div class="acc-body"><b>Pros:</b> Direct phone-to-phone WebRTC with zero middle server storing offline drops.<br/><b>Cons:</b> Both phones must be open to sync live, and peers see each other's IP during handshake.</div>
+      </details>
+
+      <details class="acc-item" name="qmesh-man">
+        <summary class="acc-sum">
+          <div class="acc-left"><span class="acc-title">Relay Mode</span></div>
+          <div class="acc-right"><span class="ob-tag">Default</span><span class="acc-chev">›</span></div>
+        </summary>
+        <div class="acc-body"><b>Pros:</b> Delivers even when your friend closes the app (12h encrypted dropbox, no background battery warning).<br/><b>Cons:</b> Relay temporarily holds locked ciphertext and sees metadata (IP, size, time).</div>
+      </details>
+
+      <details class="acc-item" name="qmesh-man">
+        <summary class="acc-sum">
+          <div class="acc-left"><span class="acc-title">VPN for Anonymity</span></div>
+          <div class="acc-right"><span class="ob-tag">IP Only</span><span class="acc-chev">›</span></div>
+        </summary>
+        <div class="acc-body">Use a trusted VPN to hide your IP from ISPs, relays, and peers. A VPN <b>only masks your IP</b>—Quantum Chats already handles encryption.</div>
+      </details>
+    </div>
+
+    <div style="text-align:center;margin-top:6px">
+      <span class="ob-link" onclick="openDocModal('nerds')">Technical terms for nerds →</span>
+    </div>
+    <button class="btn ghost" style="margin-top:14px" onclick="closeUserManual()">Done</button>
+  </div>
+</div>
+
+<!-- LARGE FILE BACKGROUND ACTIVITY MODAL -->
+<div id="bg-modal" class="modal-bg" onclick="if(event.target===this)closeModal('bg-modal')">
+  <div class="sheet">
+    <div class="sheet-hdr">
+      <span class="sheet-title">Keep Uploading in Background?</span>
+      <button class="link-pill" onclick="closeModal('bg-modal')">Later</button>
+    </div>
+    <p class="sub" id="bg-modal-desc">Large images and videos (&gt; 2 MB) transfer directly phone-to-phone when the receiver comes online. Turning on Background Activity prevents Android from pausing your upload if you switch apps.</p>
+    <button class="btn" onclick="enableBgForLargeFiles()">Allow Background Activity</button>
+    <button class="btn ghost" onclick="closeModal('bg-modal')">Keep Uploading While Open</button>
+  </div>
+</div>
+
+<!-- FULLSCREEN TAP-TO-PREVIEW OVERLAY -->
+<div id="preview-overlay" class="preview-overlay">
+  <div class="preview-top">
+    <div class="preview-meta">
+      <div class="preview-name" id="pv-name">file</div>
+      <div class="preview-size" id="pv-size">0 KB</div>
+    </div>
+    <button class="hdr-btn" style="color:#FFF" onclick="closePreview()"><svg class="ui-ico" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+  </div>
+  <div class="preview-body" id="pv-body"></div>
+  <div class="preview-actions">
+    <button class="btn" style="margin-top:0" onclick="saveCurrentPreview()">Save to Device</button>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+const INLINE_MEDIA_MAX = 12 * 1024 * 1024; // <= 12 MB: inline preview + encrypted vault; > 12 MB: unlimited 64 KB PQC disk-to-disk streaming (1 GB+)
+const STREAM_CHUNK_BYTES = 49152; // 48 KB raw -> 64 KB Base64 (optimal WebRTC SCTP frame size)
+const ICO_MIC = '<svg class="ui-ico" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="8" y1="22" x2="16" y2="22"/></svg>';
+const ICO_SEND = '<svg class="ui-ico" viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>';
+const ICO_PLAY = '<svg class="ui-ico sm" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4" fill="currentColor"/></svg>';
+const ICO_PAUSE = '<svg class="ui-ico sm" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor"/><rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor"/></svg>';
+const ICO_CLIP = '<svg class="ui-ico sm" viewBox="0 0 24 24"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>';
+const ICO_VID = '<svg class="ui-ico sm" viewBox="0 0 24 24"><rect x="2" y="5" width="15" height="14" rx="2.5"/><polygon points="22 7 17 12 22 17 22 7" fill="currentColor"/></svg>';
+const ICO_FILE = '<svg class="ui-ico lg" style="margin:0 auto 10px" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>';
+const pendingGroupFiles = {}; // { peer: [ { gid, evObj } ] }
+const pendingStreams = {};    // { peer: [ { file, sid, groupId, ts, sig } ] }
+const blobUrlCache = {};
+function dataUrlToBlobUrl(key, dataUrl, mime) {
+  if (blobUrlCache[key]) return blobUrlCache[key];
+  try {
+    const parts = dataUrl.split(",");
+    const b64 = parts[1] || "";
+    const bin = atob(b64);
+    const len = bin.length;
+    const arr = new Uint8Array(len);
+    for (let i = 0; i < len; i++) arr[i] = bin.charCodeAt(i);
+    const blob = new Blob([arr], { type: mime || "application/octet-stream" });
+    const url = URL.createObjectURL(blob);
+    blobUrlCache[key] = url;
+    return url;
+  } catch (e) {
+    return dataUrl;
+  }
+}
+const DH_RATCHET_INTERVAL = 20;
+const AV_COLORS = ["#0EA5E9","#8B5CF6","#EC4899","#F59E0B","#10B981","#EF4444","#6366F1","#14B8A6"];
+
+let identity = null;
+let settings = {};
+let historyDb = {};
+let outboxDb = {};
+let delOutboxDb = {}; // { "peer#xxxx": [ msgId, ... ] }
+let groupsDb = {};
+
+let currentTab = "chats";
+let activeMode = null; // "direct" | "group"
+let activeId = null;
+
+let mqttClient = null;
+let presenceTimer = null;
+// Multi-Peer WebRTC Connection Map: { "peer#xxxx": { pc, dc, pqcReady, makingOffer, msgsSinceRekey } }
+const peerConns = {};
+const incomingFiles = {};
+const pendingFiles = {}; // { peer: [ { fileId, name, mime, size, dataUrl } ] }
+const mediaCache = {};
+const rateMap = {};
+let currentPreviewItem = null;
+let selectedMsgCtx = null;
+
+function avatarColor(str) {
+  let h = 0;
+  for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) | 0;
+  return AV_COLORS[Math.abs(h) % AV_COLORS.length];
+}
+function initials(str) { return (str || "?").trim().charAt(0).toUpperCase(); }
+
+let xferHideTimer = null;
+function setXferProgress(label, pct) {
+  const bar = document.getElementById("xfer-bar");
+  const nm = document.getElementById("xfer-name");
+  const pc = document.getElementById("xfer-pct");
+  const fl = document.getElementById("xfer-fill");
+  if (!bar) return;
+  clearTimeout(xferHideTimer);
+  const clamped = Math.max(0, Math.min(100, Math.round(pct || 0)));
+  nm.textContent = label;
+  pc.textContent = clamped + "%";
+  fl.style.width = clamped + "%";
+  bar.classList.add("active");
+  if (clamped >= 100) {
+    xferHideTimer = setTimeout(() => bar.classList.remove("active"), 900);
+  }
+}
+function hideXferProgress() {
+  const bar = document.getElementById("xfer-bar");
+  if (bar) bar.classList.remove("active");
+}
+
+function promptBgIfLargeFile(sizeBytes, fileName) {
+  if (sizeBytes <= 2 * 1024 * 1024) return;
+  if (window.PqcBridge.isBackgroundActivityAllowed()) return;
+  const desc = document.getElementById("bg-modal-desc");
+  if (desc) {
+    desc.textContent = '"' + fileName + '" (' + formatBytes(sizeBytes) + ') is over 2 MB and transfers directly phone-to-phone when the receiver is online. Allow Background Activity so Android keeps uploading if you switch apps.';
+  }
+  openModal("bg-modal");
+}
+
+function enableBgForLargeFiles() {
+  closeModal("bg-modal");
+  window.PqcBridge.requestBackgroundActivity();
+  showToast("Allow unrestricted background activity for Quantum Chats");
+}
+
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.style.display = "block";
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => el.style.display = "none", 2600);
+}
+
+function buildRtcConfig() {
+  const ice = [
+    { urls: "stun:stun.l.google.com:19302" },
+    { urls: "stun:stun1.l.google.com:19302" },
+    { urls: "stun:stun.cloudflare.com:3478" }
+  ];
+  if (settings.turnUrl) {
+    const t = { urls: settings.turnUrl };
+    if (settings.turnUser) t.username = settings.turnUser;
+    if (settings.turnPass) t.credential = settings.turnPass;
+    ice.push(t);
+  }
+  return { iceServers: ice, iceCandidatePoolSize: 1 };
+}
+
+function init() {
+  identity = JSON.parse(window.PqcBridge.getIdentity());
+  settings = JSON.parse(window.PqcBridge.getSettings());
+  try { historyDb = JSON.parse(window.PqcBridge.loadVaultJson("history")); } catch(e) { historyDb = {}; }
+  try { outboxDb = JSON.parse(window.PqcBridge.loadVaultJson("outbox")); } catch(e) { outboxDb = {}; }
+  try { delOutboxDb = JSON.parse(window.PqcBridge.loadVaultJson("del_outbox")); } catch(e) { delOutboxDb = {}; }
+  try { groupsDb = JSON.parse(window.PqcBridge.loadVaultJson("groups")); } catch(e) { groupsDb = {}; }
+
+  if (historyDb["saved#self"]) { delete historyDb["saved#self"]; persistAll(); }
+
+  applyThemeUI(settings.theme === "light");
+  syncSettingsUI();
+
+  if (!identity.username) showScreen("screen-onboard");
+  else enterMain();
+}
+
+// Called natively by MainActivity.onResume() to auto-reconnect & sync immediately
+window.onVaultUpdated = function() {
+  try { historyDb = JSON.parse(window.PqcBridge.loadVaultJson("history")); } catch(e) {}
+  try { groupsDb = JSON.parse(window.PqcBridge.loadVaultJson("groups")); } catch(e) {}
+  if (activeMode === "direct" && activeId) {
+    if (historyDb[activeId]) { historyDb[activeId].unread = 0; persistAll(); }
+    renderActiveMessages();
+  } else if (activeMode === "group" && activeId) {
+    if (groupsDb[activeId]) { ensureGroupFields(groupsDb[activeId]); groupsDb[activeId].unread = 0; persistAll(); }
+    renderActiveMessages();
+    updateChatHeaderState();
+  } else {
+    renderLists();
+  }
+};
+
+function pollSealedInbox() {
+  if (!identity || !identity.handle) return;
+  if (settings.offlineRelay !== false) {
+    window.PqcBridge.pollSealedInboxNative();
+  }
+}
+
+window.onAppResume = function() {
+  if (identity && identity.handle) {
+    pollSealedInbox();
+    if (!mqttClient || !mqttClient.connected) connectSignaling();
+    else announcePresenceToAll();
+  }
+};
+
+document.querySelectorAll(".acc-list .acc-item").forEach(d => {
+  d.addEventListener("toggle", () => {
+    if (d.open) {
+      d.parentElement.querySelectorAll(".acc-item").forEach(o => { if (o !== d) o.open = false; });
+    }
+  });
+});
+
+function openUserManual() {
+  document.querySelectorAll("#manual-overlay .acc-item").forEach(d => { d.open = false; });
+  document.getElementById("manual-overlay").classList.add("open");
+}
+function closeUserManual() {
+  document.getElementById("manual-overlay").classList.remove("open");
+}
+
+window.handleAndroidBack = function() {
+  if (document.getElementById("preview-overlay").classList.contains("open")) { closePreview(); return true; }
+  if (document.getElementById("info-modal").classList.contains("open")) { closeModal("info-modal"); return true; }
+  if (document.getElementById("manual-overlay").classList.contains("open")) { closeUserManual(); return true; }
+  if (document.getElementById("msg-modal").classList.contains("open")) { closeModal("msg-modal"); return true; }
+  if (document.getElementById("bg-modal").classList.contains("open")) { closeModal("bg-modal"); return true; }
+  if (document.getElementById("new-modal").classList.contains("open")) { closeModal("new-modal"); return true; }
+  if (document.getElementById("screen-chat").classList.contains("active")) { goBackHome(); return true; }
+  return false;
+};
+
+function showScreen(id) {
+  document.querySelectorAll(".screen").forEach(s => s.classList.remove("active"));
+  document.getElementById(id).classList.add("active");
+}
+function openModal(id) { document.getElementById(id).classList.add("open"); }
+function closeModal(id) { document.getElementById(id).classList.remove("open"); }
+
+function saveUsername() {
+  const val = document.getElementById("username-input").value.trim();
+  if (!val) return;
+  identity = JSON.parse(window.PqcBridge.setUsername(val));
+  enterMain();
+}
+
+function enterMain() {
+  showScreen("screen-main");
+  document.getElementById("profile-handle").textContent = identity.handle;
+  document.getElementById("profile-av").textContent = initials(identity.username);
+  renderLists();
+  connectSignaling();
+  pollSealedInbox();
+}
+
+function goBackHome() {
+  activeMode = null;
+  activeId = null;
+  showScreen("screen-main");
+  renderLists();
+}
+
+function switchTab(tab) {
+  currentTab = tab;
+  ["chats","groups","settings"].forEach(t => {
+    document.getElementById("nav-" + t).classList.toggle("active", t === tab);
+    document.getElementById("pane-" + t).classList.toggle("active", t === tab);
+  });
+  document.getElementById("main-title").textContent = tab === "chats" ? "Quantum Chats" : tab === "groups" ? "Groups" : "Settings";
+  document.getElementById("search-container").style.display = tab === "settings" ? "none" : "block";
+  document.getElementById("main-fab").style.display = tab === "settings" ? "none" : "flex";
+  if (tab === "settings") updateOutboxStat();
+  else renderLists();
+}
+
+function applyThemeUI(isLight) { document.documentElement.setAttribute("data-theme", isLight ? "light" : "dark"); }
+
+function syncSettingsUI() {
+  document.getElementById("toggle-theme").classList.toggle("on", settings.theme === "light");
+  const isRelay = (settings.offlineRelay !== false);
+  const bP2p = document.getElementById("btn-mode-p2p");
+  const bRel = document.getElementById("btn-mode-relay");
+  if (bP2p) bP2p.classList.toggle("active", !isRelay);
+  if (bRel) bRel.classList.toggle("active", isRelay);
+  const chip = document.getElementById("hdr-mode-chip");
+  if (chip) chip.textContent = isRelay ? "RELAY" : "P2P";
+  const mDesc = document.getElementById("mode-desc");
+  if (mDesc) {
+    mDesc.textContent = isRelay
+      ? "Relay Mode: 12h encrypted dropbox when peers are offline."
+      : "P2P-Only: Zero offline relay drops. Extra metadata privacy.";
+  }
+  document.getElementById("toggle-bg").classList.toggle("on", !!settings.bgService);
+  document.getElementById("toggle-ss").classList.toggle("on", !!settings.allowScreenshots);
+  document.getElementById("cfg-broker").value = settings.brokerUrl || "wss://broker.emqx.io:8084/mqtt";
+  document.getElementById("cfg-turn-url").value = settings.turnUrl || "";
+  document.getElementById("cfg-turn-user").value = settings.turnUser || "";
+  document.getElementById("cfg-turn-pass").value = settings.turnPass || "";
+  updateOutboxStat();
+}
+
+function updateOutboxStat() {
+  let total = 0;
+  Object.values(outboxDb).forEach(arr => total += (arr ? arr.length : 0));
+  document.getElementById("outbox-stat").textContent = total + " queued message" + (total === 1 ? "" : "s") + " encrypted in vault";
+}
+
+function toggleTheme() {
+  settings.theme = settings.theme === "light" ? "dark" : "light";
+  applyThemeUI(settings.theme === "light");
+  window.PqcBridge.saveSettings(JSON.stringify(settings));
+  syncSettingsUI();
+}
+
+function setPrivacyMode(useRelay) {
+  settings.offlineRelay = !!useRelay;
+  if (!settings.offlineRelay && settings.bgService) {
+    settings.bgService = false;
+  }
+  window.PqcBridge.saveSettings(JSON.stringify(settings));
+  syncSettingsUI();
+  showToast(useRelay ? "Relay Mode ON (12h encrypted inbox)" : "P2P-Only Mode ON (zero relay traffic)");
+}
+
+function toggleBgService() {
+  if (settings.offlineRelay === false) {
+    showToast("Switch to Relay Mode to use Instant Message Receive");
+    return;
+  }
+  settings.bgService = !settings.bgService;
+  window.PqcBridge.saveSettings(JSON.stringify(settings));
+  syncSettingsUI();
+  showToast(settings.bgService ? "Instant Message Receive ON (Relay Mode)" : "Instant Message Receive OFF");
+}
+
+function toggleScreenshots() {
+  settings.allowScreenshots = !settings.allowScreenshots;
+  window.PqcBridge.saveSettings(JSON.stringify(settings));
+  syncSettingsUI();
+}
+
+function saveNetSettings() {
+  settings.brokerUrl = document.getElementById("cfg-broker").value.trim() || "wss://broker.emqx.io:8084/mqtt";
+  settings.turnUrl = document.getElementById("cfg-turn-url").value.trim();
+  settings.turnUser = document.getElementById("cfg-turn-user").value.trim();
+  settings.turnPass = document.getElementById("cfg-turn-pass").value.trim();
+  window.PqcBridge.saveSettings(JSON.stringify(settings));
+  if (mqttClient) { try { mqttClient.end(true); } catch(e){} mqttClient = null; }
+  connectSignaling();
+  showToast("Network config saved");
+}
+
+function copyMyInvite() {
+  window.PqcBridge.copyText(identity.inviteToken || identity.handle);
+  showToast("Zero-TOFU Invite Token copied");
+}
+
+function confirmPanicWipe() {
+  if (confirm("Shred all PQC keys, chats, groups, outbox, and exit permanently?")) {
+    window.PqcBridge.panicWipeAndExit();
+  }
+}
+
+/* ================= ABOUT & SECURITY DOCS ================= */
+function openDocModal(section) {
+  const title = document.getElementById("info-title");
+  const body = document.getElementById("info-body");
+  if (section === "modes") {
+    title.textContent = "Relay Mode vs P2P-Only";
+    body.innerHTML =
+      '<div class="mode-card pqc-banner" style="margin-bottom:12px">' +
+        '<div class="mode-card-title">Both Modes Use Post-Quantum Encryption</div>' +
+        '<div class="doc-p">Whether you choose Relay Mode or P2P-Only, every message, group text, and deletion is sealed on your device before it leaves. No middle server or ISP can read your chats.</div>' +
+      '</div>' +
+      '<div class="doc-block"><div class="doc-h">Why Relay Mode? (Default)</div>' +
+        '<ul class="doc-list">' +
+          '<li><b>Advantage:</b> Both phones do not need to be open at the same time—offline messages wait safely in an encrypted 12-hour dropbox until your friend opens QMesh.</li>' +
+          '<li><b>Advantage:</b> No persistent background battery warning ("Active apps") needed for normal use.</li>' +
+          '<li><b>Disadvantage:</b> The public relay briefly stores unreadable ciphertext and can see basic metadata (your IP address, packet size, time, and hashed topic).</li>' +
+        '</ul>' +
+      '</div>' +
+      '<div class="doc-block"><div class="doc-h">Why P2P-Only Mode?</div>' +
+        '<ul class="doc-list">' +
+          '<li><b>Advantage:</b> No relay server stores your offline messages. Once connected, messages flow directly phone-to-phone.</li>' +
+          '<li><b>Disadvantage:</b> Both phones usually need QMesh open together to deliver messages live (otherwise they stay queued in your local Outbox).</li>' +
+          '<li><b>Disadvantage:</b> Direct peer-to-peer connections let the other person\'s phone see your IP address during the handshake.</li>' +
+        '</ul>' +
+      '</div>' +
+      '<div class="doc-block"><div class="doc-h">VPN Tip for Extra Anonymity</div>' +
+        '<p class="doc-p">If you want more anonymity, turn on a trusted VPN on your phone while using QMesh. Note that a VPN <b>only hides your IP address</b> from servers, your ISP, and peers—message timing and packet sizes can still be observed on public relays.</p>' +
+      '</div>' +
+      '<button class="btn ghost" onclick="openDocModal(\'nerds\')">Technical Terms for Nerds →</button>';
+  } else if (section === "nerds") {
+    title.textContent = "Technical Terms for Nerds";
+    body.innerHTML =
+      '<div class="doc-block"><div class="doc-h"><span class="nerd-term">ML-KEM-768</span> (Kyber)</div><p class="doc-p">NIST-standardized post-quantum key encapsulation mechanism designed to resist future quantum computer attacks.</p></div>' +
+      '<div class="doc-block"><div class="doc-h"><span class="nerd-term">X25519</span> + <span class="nerd-term">HKDF-SHA256</span></div><p class="doc-p">Classical elliptic-curve Diffie-Hellman key agreement combined with ML-KEM-768 via HKDF-SHA256 so sessions remain safe even if either primitive were ever weakened.</p></div>' +
+      '<div class="doc-block"><div class="doc-h"><span class="nerd-term">AES-256-GCM</span> + AAD</div><p class="doc-p">Authenticated encryption with 256-bit keys and strict sequence-number Associated Data (QMESH-V35:&lt;seq&gt;) to block tampering and replay attacks.</p></div>' +
+      '<div class="doc-block"><div class="doc-h"><span class="nerd-term">Ed25519</span> Signing &amp; Pinning</div><p class="doc-p">Digital signatures used on connection offers, offline sealed boxes, group messages, and delete tombstones. Peer keys are pinned locally to detect MITM key swaps.</p></div>' +
+      '<div class="doc-block"><div class="doc-h">Symmetric + Ephemeral DH Ratchet</div><p class="doc-p">Every message derives a one-time key via HMAC-SHA256. Every 20 messages, an ephemeral X25519 DH rekey rotates session state for forward and post-compromise secrecy.</p></div>' +
+      '<div class="doc-block"><div class="doc-h"><span class="nerd-term">QM45:</span> Sealed Offline Boxes</div><p class="doc-p">Offline drops sent over native Java HttpURLConnection (ntfy.sh) wrap a fresh ML-KEM-768 + ephemeral X25519 + AES-256-GCM payload signed with Ed25519 on a SHA-256 hashed topic (qm_...).</p></div>' +
+      '<div class="doc-block"><div class="doc-h">Transport: WebRTC + MQTT WSS</div><p class="doc-p">Signaling uses hashed MQTT WSS topics (broker.emqx.io). Live chats and chunked files (unlimited 1 GB+ streaming) run over ordered WebRTC DataChannels with STUN/optional TURN.</p></div>' +
+      '<div class="doc-block"><div class="doc-h">Local Storage &amp; OS Hardening</div><p class="doc-p">Encrypted at rest via Android Keystore AES-256-GCM with backups disabled. Enforces FLAG_SECURE, overlay blocking, and ACCESSIBILITY_DATA_SENSITIVE_YES by default.</p></div>';
+  } else if (section === "how") {
+    title.textContent = "How Quantum Chats Works";
+    body.innerHTML =
+      '<div class="doc-block"><div class="doc-h">1. Zero-Account Identity</div><p class="doc-p">QMesh does not require a phone number, email, or password. Your device locally generates a unique cryptographic identity (username#xxxx) that belongs exclusively to your phone.</p></div>' +
+      '<div class="doc-block"><div class="doc-h">2. Automatic Peer-to-Peer Sync</div><p class="doc-p">Whenever you and your contacts or group members are online at the same time, QMesh automatically establishes direct WebRTC tunnels, flushes queued messages, syncs group logs, and applies message deletions—no manual sync needed.</p></div>' +
+      '<div class="doc-block"><div class="doc-h">3. Local Encrypted Outbox</div><p class="doc-p">If a friend is offline, messages wait safely inside your own device\'s encrypted vault and automatically deliver the moment both devices reconnect.</p></div>' +
+      '<div class="doc-block"><div class="doc-h">4. Distributed P2P Groups</div><p class="doc-p">Group messages are cryptographically signed by each member and stored locally on members\' devices. Whenever any two group members connect, their phones automatically sync missed group activity.</p></div>';
+  } else if (section === "security") {
+    title.textContent = "Security & Encryption";
+    body.innerHTML =
+      '<div class="doc-block"><div class="doc-h">Hybrid Post-Quantum Key Exchange</div><p class="doc-p">Every session combines NIST-standardized ML-KEM-768 (post-quantum cryptography) with classical X25519 elliptic-curve key agreement, fused through HKDF-SHA256.</p></div>' +
+      '<div class="doc-block"><div class="doc-h">Per-Message Ratchet &amp; Auto DH Rotation</div><p class="doc-p">Each message and file chunk is sealed with a fresh one-time AES-256-GCM key and strict sequence verification. An ephemeral X25519 Diffie-Hellman ratchet automatically rotates session keys every 20 messages for continuous forward and post-compromise secrecy.</p></div>' +
+      '<div class="doc-block"><div class="doc-h">Signed Handshakes &amp; Safety Numbers</div><p class="doc-p">Every connection offer is signed with Ed25519 and pinned to your vault. You can verify any contact\'s 12-digit Safety Number or share a Zero-TOFU invite token for pre-verified linking.</p></div>' +
+      '<div class="doc-block"><div class="doc-h">Hardware Vault &amp; On-Screen Privacy</div><p class="doc-p">All local chats, keys, and outbox queues are encrypted at rest using Android Keystore AES-256-GCM with cloud backups disabled. Screenshots, screen recordings, recents previews, overlays, and accessibility readers are blocked by default.</p></div>';
+  } else {
+    title.textContent = "Privacy Policy & Disclaimer";
+    body.innerHTML =
+      '<div class="doc-block"><div class="doc-h">Zero Data Collection</div><p class="doc-p">QMesh does not collect analytics, contacts, phone numbers, or chat logs. Your messages and media remain inside your device\'s private sandbox unless you explicitly choose to save a file to your device storage.</p></div>' +
+      '<div class="doc-block"><div class="doc-h">Independent Software Disclaimer</div><p class="doc-p">QMesh is provided "as is" for personal privacy, research, and educational use without warranty of any kind. Users are solely responsible for how they use this software and for complying with all applicable local laws.</p></div>' +
+      '<div class="doc-block"><div class="doc-h">Key &amp; Device Responsibility</div><p class="doc-p">Because there is no central account server, your keys exist only on your phone. Using Panic Wipe or uninstalling the app permanently removes your local identity and chat vault.</p></div>';
+  }
+  openModal("info-modal");
+}
+
+/* ================= PERSISTENCE ================= */
+function persistAll() {
+  window.PqcBridge.saveVaultJson("history", JSON.stringify(historyDb));
+  window.PqcBridge.saveVaultJson("outbox", JSON.stringify(outboxDb));
+  window.PqcBridge.saveVaultJson("del_outbox", JSON.stringify(delOutboxDb));
+  window.PqcBridge.saveVaultJson("groups", JSON.stringify(groupsDb));
+}
+
+function ensureDirectThread(peer) {
+  if (!historyDb[peer]) historyDb[peer] = { lastTs: Date.now(), lastPreview: "Encrypted PQC chat", unread: 0, messages: [] };
+  return historyDb[peer];
+}
+
+function ensureGroupFields(g) {
+  if (!g.members) g.members = {};
+  if (!g.events) g.events = [];
+  if (!g.tombstones) g.tombstones = {};
+  if (!g.hiddenIds) g.hiddenIds = {};
+  if (!g.adminOps) g.adminOps = [];
+  if (!g.owner) {
+    const keys = Object.keys(g.members);
+    g.owner = keys.length ? keys[0] : (identity ? identity.handle : "");
+  }
+  if (!g.ownerPub && g.owner && g.members[g.owner]) g.ownerPub = g.members[g.owner];
+  if (typeof g.joinCode !== "string") g.joinCode = "";
+  recomputeGroupGovernance(g);
+  return g;
+}
+
+function recomputeGroupGovernance(g) {
+  const owner = (g.owner || "").toLowerCase();
+  const ops = {};
+  if (owner) ops[owner] = true;
+  const banned = {};
+
+  const sorted = (g.adminOps || []).slice().sort((a, b) => (a.ts - b.ts) || String(a.id).localeCompare(String(b.id)));
+  sorted.forEach(op => {
+    if (!op || !op.id || !op.action || !op.target || !op.actor || !op.sig) return;
+    const actor = op.actor.toLowerCase();
+    const target = op.target.toLowerCase();
+    const actorPub = (actor === owner && g.ownerPub) ? g.ownerPub : (g.members[actor] || "");
+    if (!actorPub) return;
+    const canonical = "OP|" + op.id + "|" + g.id + "|" + op.action + "|" + target + "|" + actor + "|" + op.ts;
+    if (!window.PqcBridge.verifyRawSig(actorPub, canonical, op.sig)) return;
+
+    if (!ops[actor] || banned[actor]) return;
+    if (!target || target === owner) return;
+
+    if (op.action === "op_add") {
+      if (!banned[target]) ops[target] = true;
+    } else if (op.action === "op_rem") {
+      if (actor === owner || actor === target) delete ops[target];
+    } else if (op.action === "ban") {
+      if (ops[target] && actor !== owner) return; // Non-owner operators cannot ban other operators
+      banned[target] = { by: actor, ts: op.ts };
+      delete ops[target];
+    } else if (op.action === "unban") {
+      delete banned[target];
+    }
+  });
+
+  g.operators = ops;
+  g.banned = banned;
+}
+
+function isGroupOperator(g, handle) {
+  if (!g || !handle) return false;
+  const h = handle.toLowerCase();
+  if (g.banned && g.banned[h]) return false;
+  return !!(g.operators && g.operators[h]);
+}
+
+function isGroupBanned(g, handle) {
+  if (!g || !handle) return false;
+  return !!(g.banned && g.banned[handle.toLowerCase()]);
+}
+
+function isPeerLive(peer) {
+  const c = peerConns[peer];
+  return !!(c && c.dc && c.dc.readyState === "open" && c.pqcReady);
+}
+
+function getAllKnownPeers() {
+  const set = new Set();
+  Object.keys(historyDb).forEach(p => { if (p !== identity.handle) set.add(p); });
+  Object.keys(groupsDb).forEach(gid => {
+    const g = groupsDb[gid];
+    if (g && g.members) Object.keys(g.members).forEach(m => { if (m !== identity.handle) set.add(m); });
+  });
+  return Array.from(set);
+}
+
+/* ================= RENDER LISTS ================= */
+function formatShortTime(ts) {
+  if (!ts) return "";
+  const d = new Date(ts);
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
+function renderLists() {
+  const q = (document.getElementById("search-input").value || "").trim().toLowerCase();
+  const chatsPane = document.getElementById("pane-chats");
+  chatsPane.innerHTML = "";
+  const directItems = [];
+  let unreadChats = 0;
+
+  Object.keys(historyDb).forEach(k => {
+    const t = historyDb[k];
+    unreadChats += (t.unread || 0);
+    if (q && !k.toLowerCase().includes(q) && !(t.lastPreview || "").toLowerCase().includes(q)) return;
+    directItems.push({
+      kind: "direct", id: k, name: k,
+      preview: t.lastPreview || "No messages", ts: t.lastTs || 0,
+      unread: t.unread || 0, live: isPeerLive(k),
+      lastStatus: (t.messages && t.messages.length) ? t.messages[t.messages.length - 1] : null
+    });
+  });
+
+  directItems.sort((a, b) => b.ts - a.ts);
+  if (directItems.length === 0) {
+    chatsPane.innerHTML = '<div class="empty-hint">No direct chats yet.<br/>Tap <b>+</b> to link with a friend (<b>name#xxxx</b>).</div>';
+  } else {
+    directItems.forEach(it => chatsPane.appendChild(buildRowEl(it)));
+  }
+
+  const groupsPane = document.getElementById("pane-groups");
+  groupsPane.innerHTML = "";
+  const grpItems = [];
+  let unreadGroups = 0;
+
+  Object.keys(groupsDb).forEach(gid => {
+    const g = ensureGroupFields(groupsDb[gid]);
+    unreadGroups += (g.unread || 0);
+    if (q && !g.name.toLowerCase().includes(q)) return;
+    const visible = g.events.filter(e => !g.hiddenIds[e.id] && !g.tombstones[e.id]);
+    const lastEv = visible.length ? visible[visible.length - 1] : null;
+    const activeMembers = Object.keys(g.members).filter(h => !isGroupBanned(g, h));
+    const anyOnline = activeMembers.some(h => h !== identity.handle && isPeerLive(h));
+    let previewText = activeMembers.length + " members · P2P Mesh";
+    if (isGroupBanned(g, identity.handle)) previewText = "Banned from group";
+    else if (lastEv) previewText = (lastEv.author === identity.handle ? "You: " : (lastEv.author.split("#")[0] + ": ")) + (lastEv.kind === "file" ? ("📎 " + (lastEv.name || "File")) : (lastEv.text || ""));
+    grpItems.push({
+      kind: "group", id: gid, name: g.name,
+      preview: previewText,
+      ts: lastEv ? lastEv.ts : (g.createdAt || 0),
+      unread: g.unread || 0, live: anyOnline, lastStatus: null
+    });
+  });
+
+  grpItems.sort((a, b) => b.ts - a.ts);
+  if (grpItems.length === 0) {
+    groupsPane.innerHTML = '<div class="empty-hint">No groups yet.<br/>Tap <b>+</b> to create a group or paste a <b>qmesh-grp://</b> invite link.</div>';
+  } else {
+    grpItems.forEach(it => groupsPane.appendChild(buildRowEl(it)));
+  }
+
+  const bc = document.getElementById("badge-chats");
+  if (bc) { bc.textContent = unreadChats > 99 ? "99+" : unreadChats; bc.style.display = unreadChats > 0 ? "inline-flex" : "none"; }
+  const bg = document.getElementById("badge-groups");
+  if (bg) { bg.textContent = unreadGroups > 99 ? "99+" : unreadGroups; bg.style.display = unreadGroups > 0 ? "inline-flex" : "none"; }
+}
+
+function buildRowEl(it) {
+  const row = document.createElement("div");
+  row.className = "chat-row";
+  const avClass = it.kind === "group" ? "avatar av-group" : "avatar";
+  const avStyle = (it.kind === "direct") ? (' style="background:' + avatarColor(it.id) + '"') : "";
+  const avLabel = it.kind === "group" ? "#" : initials(it.name);
+  const dotHtml = it.live ? '<span class="av-online"></span>' : '';
+
+  let tickHtml = "";
+  if (it.lastStatus && it.lastStatus.side === "me" && it.kind === "direct") {
+    if (it.lastStatus.status === "queued") tickHtml = '<span class="tick queued">⏱</span>';
+    else if (it.lastStatus.status === "ack") tickHtml = '<span class="tick ack">✓✓</span>';
+    else tickHtml = '<span class="tick">✓</span>';
+  }
+
+  row.innerHTML =
+    '<div class="' + avClass + '"' + avStyle + '>' + avLabel + dotHtml + '</div>' +
+    '<div class="row-body">' +
+      '<div class="row-top">' +
+        '<div class="row-name">' + escapeHtml(it.name) + '</div>' +
+        '<div class="row-time' + (it.unread > 0 ? ' unread' : '') + '">' + formatShortTime(it.ts) + '</div>' +
+      '</div>' +
+      '<div class="row-bottom">' +
+        '<div class="row-preview">' + tickHtml + '<span>' + escapeHtml(it.preview) + '</span></div>' +
+        (it.unread > 0 ? '<span class="badge">' + it.unread + '</span>' : '') +
+      '</div>' +
+    '</div>';
+
+  row.onclick = () => {
+    if (it.kind === "group") openGroup(it.id);
+    else openDirect(it.id);
+  };
+  return row;
+}
+
+/* ================= NEW CHAT / GROUP MODAL ================= */
+function openNewModal() {
+  document.getElementById("inp-direct").value = "";
+  document.getElementById("inp-group-name").value = "";
+  document.getElementById("inp-group-join").value = "";
+  openModal("new-modal");
+}
+
+function startDirectFromModal() {
+  const raw = document.getElementById("inp-direct").value.trim();
+  if (!raw) return;
+  let target = raw.toLowerCase();
+  if (raw.startsWith("qmesh://")) {
+    const res = JSON.parse(window.PqcBridge.importInviteToken(raw));
+    if (!res.ok) { alert(res.error); return; }
+    target = res.handle;
+  } else if (!target.includes("#")) {
+    alert("Use peer#xxxx or qmesh:// invite token");
+    return;
+  }
+  closeModal("new-modal");
+  openDirect(target);
+}
+
+let creatingGroupLock = false;
+function createGroupFromModal() {
+  if (creatingGroupLock) return;
+  const name = document.getElementById("inp-group-name").value.trim();
+  if (!name) return;
+
+  // Prevent accidental duplicate group creation (same name already owned by you)
+  const existingGid = Object.keys(groupsDb).find(id => {
+    const g = groupsDb[id];
+    return g && g.name.toLowerCase() === name.toLowerCase() && g.owner === identity.handle;
+  });
+  if (existingGid) {
+    closeModal("new-modal");
+    window.PqcBridge.copyText(buildGroupInviteToken(groupsDb[existingGid]));
+    openGroup(existingGid);
+    showToast("Opened existing group & copied invite link");
+    return;
+  }
+
+  creatingGroupLock = true;
+  setTimeout(() => { creatingGroupLock = false; }, 1200);
+
+  const gid = "grp_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
+  const joinCode = Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10);
+  const members = {};
+  members[identity.handle] = identity.edPub;
+  const g = {
+    id: gid, name: name, createdAt: Date.now(),
+    owner: identity.handle, ownerPub: identity.edPub,
+    joinCode: joinCode,
+    members: members, adminOps: [],
+    events: [], tombstones: {}, hiddenIds: {}, unread: 0
+  };
+  ensureGroupFields(g);
+  groupsDb[gid] = g;
+  persistAll();
+
+  window.PqcBridge.copyText(buildGroupInviteToken(g));
+  closeModal("new-modal");
+  openGroup(gid);
+  addSys("Group created! You are the founding Operator. Share the copied link so members can join.");
+}
+
+function collectGroupBundles(g) {
+  const bundles = {};
+  bundles[identity.handle] = { kemPub: identity.kemPub, xPub: identity.xPub };
+  Object.keys(g.members || {}).forEach(h => {
+    if (h === identity.handle) return;
+    const raw = window.PqcBridge.getPeerBundleJson(h);
+    if (raw) {
+      try {
+        const b = JSON.parse(raw);
+        if (b.kemPub && b.xPub) bundles[h] = { kemPub: b.kemPub, xPub: b.xPub };
+      } catch(e) {}
+    }
+  });
+  return bundles;
+}
+
+function buildGroupInviteToken(g) {
+  ensureGroupFields(g);
+  const payload = {
+    id: g.id,
+    name: g.name,
+    owner: g.owner,
+    ownerPub: g.ownerPub,
+    joinCode: g.joinCode || "",
+    members: g.members
+  };
+  return "qmesh-grp://" + btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
+}
+
+function decodeGroupToken(raw) {
+  const idx = String(raw || "").indexOf("qmesh-grp://");
+  if (idx < 0) throw new Error("Missing prefix");
+  let b64 = raw.slice(idx + "qmesh-grp://".length).replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
+  while (b64.length % 4 !== 0) b64 += "=";
+  try { return JSON.parse(decodeURIComponent(escape(atob(b64)))); }
+  catch (e) { return JSON.parse(atob(b64)); }
+}
+
+function joinGroupFromModal() {
+  const raw = document.getElementById("inp-group-join").value.trim();
+  if (!raw.includes("qmesh-grp://")) { alert("Invalid group invite link"); return; }
+  if (joinGroupByToken(raw)) closeModal("new-modal");
+}
+
+function joinGroupByToken(raw) {
+  try {
+    const data = decodeGroupToken(raw);
+    const gid = String(data.id || "").trim();
+    if (!gid || !data.name || !data.members) throw new Error("Incomplete");
+
+    const existing = groupsDb[gid] || {
+      id: gid, name: data.name, createdAt: Date.now(),
+      owner: (data.owner || Object.keys(data.members)[0] || "").toLowerCase(),
+      ownerPub: data.ownerPub || "",
+      joinCode: data.joinCode || "",
+      members: {}, adminOps: [],
+      events: [], tombstones: {}, hiddenIds: {}, unread: 0
+    };
+    if (data.owner) existing.owner = data.owner.toLowerCase();
+    if (data.ownerPub) existing.ownerPub = data.ownerPub;
+    if (data.joinCode) existing.joinCode = data.joinCode;
+
+    Object.keys(data.members).forEach(h => {
+      const hl = h.toLowerCase();
+      existing.members[hl] = data.members[h];
+      window.PqcBridge.pinPeerKey(hl, data.members[h]);
+    });
+    if (data.bundles) {
+      Object.keys(data.bundles).forEach(h => {
+        const hl = h.toLowerCase();
+        const b = data.bundles[h];
+        if (b && b.kemPub && b.xPub) {
+          window.PqcBridge.cachePeerBundle(hl, b.kemPub, b.xPub, existing.members[hl] || "");
+        }
+      });
+    }
+    if (Array.isArray(data.adminOps)) {
+      const known = new Set((existing.adminOps || []).map(o => o.id));
+      data.adminOps.forEach(op => {
+        if (op && op.id && !known.has(op.id)) {
+          existing.adminOps.push(op);
+          known.add(op.id);
+        }
+      });
+    }
+
+    existing.members[identity.handle] = identity.edPub;
+    ensureGroupFields(existing);
+    groupsDb[gid] = existing;
+    persistAll();
+
+    // Build signed group_join announcement so online (P2P) AND offline (Relay) members register us immediately
+    const jTs = Date.now();
+    const jSig = window.PqcBridge.signPayload("JOIN|" + gid + "|" + identity.handle + "|" + jTs);
+    const joinPkt = {
+      kind: "group_join",
+      groupId: gid,
+      joinCode: existing.joinCode || "",
+      handle: identity.handle,
+      edPub: identity.edPub,
+      kemPub: identity.kemPub,
+      xPub: identity.xPub,
+      ts: jTs,
+      sig: jSig
+    };
+
+    Object.keys(existing.members).forEach(p => {
+      if (p === identity.handle || isGroupBanned(existing, p)) return;
+      if (isPeerLive(p)) {
+        sendEncryptedToPeer(p, joinPkt);
+        sendGroupSyncVector(p, true);
+      } else {
+        sendPresenceHello(p, false);
+        sendSilentWakePing(p, joinPkt);
+      }
+    });
+
+    openGroup(gid);
+    showToast("Joined " + existing.name);
+    return true;
+  } catch (e) {
+    alert("Could not parse group invite link.");
+    return false;
+  }
+}
+
+/* ================= OPEN DIRECT / GROUP ================= */
+function openDirect(peer) {
+  activeMode = "direct";
+  activeId = peer;
+  const t = ensureDirectThread(peer);
+  t.unread = 0;
+  persistAll();
+
+  showScreen("screen-chat");
+  const av = document.getElementById("chat-av");
+  av.className = "avatar hdr-avatar";
+  av.style.background = avatarColor(peer);
+  av.textContent = initials(peer);
+
+  document.getElementById("chat-title").textContent = peer;
+  document.getElementById("attach-btn").style.display = "flex";
+
+  renderActiveMessages();
+  updateChatHeaderState();
+  if (!isPeerLive(peer)) sendPresenceHello(peer, false);
+}
+
+function openGroup(gid) {
+  const g = groupsDb[gid];
+  if (!g) return;
+  ensureGroupFields(g);
+  activeMode = "group";
+  activeId = gid;
+  g.unread = 0;
+  persistAll();
+
+  showScreen("screen-chat");
+  const av = document.getElementById("chat-av");
+  av.className = "avatar hdr-avatar av-group";
+  av.style.background = "";
+  av.textContent = "#";
+
+  document.getElementById("chat-title").textContent = g.name;
+  document.getElementById("attach-btn").style.display = "flex";
+
+  renderActiveMessages();
+  updateChatHeaderState();
+  Object.keys(g.members).forEach(p => {
+    if (p !== identity.handle && !isGroupBanned(g, p) && !isPeerLive(p)) sendPresenceHello(p, false);
+  });
+}
+
+function updateChatHeaderState() {
+  if (!activeId) return;
+  const actionBtn = document.getElementById("chat-action-btn");
+  const banBar = document.getElementById("chat-ban-bar");
+  const comp = document.getElementById("chat-composer");
+  if (activeMode === "direct") {
+    if (banBar) banBar.style.display = "none";
+    if (comp) comp.style.display = "flex";
+    const live = isPeerLive(activeId);
+    document.getElementById("chat-sub").textContent = live ? "P2P Live · Auto-Synced" : "Waiting for peer · Auto-sync on";
+    actionBtn.style.display = live ? "none" : "inline-block";
+    actionBtn.textContent = "Retry";
+  } else if (activeMode === "group") {
+    const g = groupsDb[activeId];
+    if (!g) return;
+    ensureGroupFields(g);
+    const amBanned = isGroupBanned(g, identity.handle);
+    if (banBar) banBar.style.display = amBanned ? "block" : "none";
+    if (comp) comp.style.display = amBanned ? "none" : "flex";
+    const activePeers = Object.keys(g.members).filter(h => h !== identity.handle && !isGroupBanned(g, h));
+    const onlineCount = activePeers.filter(h => isPeerLive(h)).length + (amBanned ? 0 : 1);
+    const total = activePeers.length + (amBanned ? 0 : 1);
+    const roleTxt = amBanned ? "Banned" : (g.owner === identity.handle ? "Owner" : isGroupOperator(g, identity.handle) ? "Operator" : "Member");
+    document.getElementById("chat-sub").textContent = onlineCount + "/" + total + " online · " + roleTxt;
+    actionBtn.style.display = (!amBanned && activePeers.length > 0 && onlineCount < total) ? "inline-block" : "none";
+    actionBtn.textContent = "Retry";
+  }
+}
+
+function triggerActiveAction() {
+  if (activeMode === "direct") {
+    connectToPeer(activeId, true);
+    showToast("Reconnecting...");
+  } else if (activeMode === "group") {
+    const g = groupsDb[activeId];
+    if (!g) return;
+    Object.keys(g.members).forEach(p => {
+      if (p !== identity.handle) {
+        if (isPeerLive(p)) sendGroupSyncVector(p, true);
+        else connectToPeer(p, true);
+      }
+    });
+    showToast("Reconnecting offline members...");
+  }
+}
+
+/* ================= CHAT / GROUP INFO + CLEAR CHAT + DELETE CHAT ================= */
+function openChatInfoModal() {
+  const body = document.getElementById("info-body");
+  if (activeMode === "direct") {
+    document.getElementById("info-title").textContent = activeId;
+    const sn = window.PqcBridge.getSafetyNumber(activeId);
+    body.innerHTML =
+      '<p class="sub">Compare this 12-digit Safety Number with <b>' + escapeHtml(activeId) + '</b>. Auto DH Ratchet rotates every 20 messages.</p>' +
+      '<div class="safety-box">' + escapeHtml(sn) + '</div>' +
+      '<button class="btn ghost" onclick="clearActiveChat()">Clear Chat History</button>' +
+      '<button class="btn danger" onclick="deleteActiveChat()">Delete Chat</button>' +
+      '<button class="btn danger" onclick="resetActivePin()">Reset Pinned Key</button>';
+  } else if (activeMode === "group") {
+    const g = ensureGroupFields(groupsDb[activeId]);
+    document.getElementById("info-title").textContent = g.name;
+    const amOp = isGroupOperator(g, identity.handle);
+    const amOwner = (g.owner === identity.handle);
+    const amBanned = isGroupBanned(g, identity.handle);
+
+    let html = '<p class="sub">Signed P2P + Relay Group. Operators can delete any member\'s message, appoint operators, and ban or unban members.</p>';
+
+    const activeList = Object.keys(g.members).filter(h => !isGroupBanned(g, h));
+    html += '<div class="field-lbl">Members (' + activeList.length + ')</div>';
+    activeList.forEach(h => {
+      const live = (h === identity.handle || isPeerLive(h));
+      const isOw = (h === g.owner);
+      const isOp = isGroupOperator(g, h);
+      let roleChip = "";
+      if (isOw) roleChip = '<span class="role-chip role-owner">Owner</span>';
+      else if (isOp) roleChip = '<span class="role-chip role-op">Operator</span>';
+
+      let acts = "";
+      if (amOp && h !== identity.handle && !isOw) {
+        if (!isOp) {
+          acts += '<button class="act-mini op" onclick="issueGroupAdminOp(\'op_add\', \'' + escapeHtml(h) + '\')">Make Operator</button>';
+        } else if (amOwner) {
+          acts += '<button class="act-mini" onclick="issueGroupAdminOp(\'op_rem\', \'' + escapeHtml(h) + '\')">Remove Operator</button>';
+        }
+        if (!isOp || amOwner) {
+          acts += '<button class="act-mini ban" onclick="issueGroupAdminOp(\'ban\', \'' + escapeHtml(h) + '\')">Ban</button>';
+        }
+      }
+
+      html += '<div class="member-pill">' +
+        '<div class="member-top">' +
+          '<div class="member-badges"><span>' + escapeHtml(h) + '</span>' + roleChip + '</div>' +
+          '<span style="color:' + (live ? 'var(--accent)' : 'var(--muted)') + ';font-size:11px;font-weight:700">' + (live ? 'ONLINE' : 'OFFLINE') + '</span>' +
+        '</div>' +
+        (acts ? '<div class="member-acts">' + acts + '</div>' : '') +
+      '</div>';
+    });
+
+    const bannedList = Object.keys(g.banned || {});
+    if (bannedList.length > 0) {
+      html += '<div class="field-lbl" style="margin-top:12px">Banned Members (' + bannedList.length + ')</div>';
+      bannedList.forEach(h => {
+        const acts = amOp ? '<div class="member-acts"><button class="act-mini op" onclick="issueGroupAdminOp(\'unban\', \'' + escapeHtml(h) + '\')">Unban</button></div>' : '';
+        html += '<div class="member-pill">' +
+          '<div class="member-top">' +
+            '<div class="member-badges"><span>' + escapeHtml(h) + '</span><span class="role-chip role-ban">Banned</span></div>' +
+          '</div>' + acts +
+        '</div>';
+      });
+    }
+
+    if (!amBanned) {
+      html += '<button class="btn" onclick="copyActiveGroupInvite()">Copy Group Invite Link</button>';
+    }
+    html += '<button class="btn ghost" onclick="clearActiveChat()">Clear Group Messages</button>';
+    html += '<button class="btn danger" onclick="deleteActiveChat()">Leave &amp; Delete Group</button>';
+    body.innerHTML = html;
+  }
+  openModal("info-modal");
+}
+
+function issueGroupAdminOp(action, targetHandle) {
+  if (activeMode !== "group" || !activeId) return;
+  const g = ensureGroupFields(groupsDb[activeId]);
+  if (!g || !isGroupOperator(g, identity.handle)) { showToast("Only operators can do this"); return; }
+  const target = targetHandle.toLowerCase();
+  if (target === g.owner) { showToast("Cannot modify group owner"); return; }
+
+  const verbMap = { op_add: "Appoint " + target + " as Group Operator?", op_rem: "Remove Operator role from " + target + "?", ban: "Ban " + target + " from this group?", unban: "Unban " + target + " and allow them back?" };
+  if (!confirm(verbMap[action] || "Confirm action?")) return;
+
+  const opId = "op_" + Date.now() + "_" + Math.random().toString(16).slice(2, 6);
+  const ts = Date.now();
+  const canonical = "OP|" + opId + "|" + g.id + "|" + action + "|" + target + "|" + identity.handle + "|" + ts;
+  const sig = window.PqcBridge.signPayload(canonical);
+  const op = { id: opId, action: action, target: target, actor: identity.handle, ts: ts, sig: sig };
+
+  g.adminOps.push(op);
+  recomputeGroupGovernance(g);
+  persistAll();
+
+  // Broadcast signed governance op over BOTH P2P WebRTC and Relay Mode (including to target!)
+  const targets = new Set(Object.keys(g.members));
+  targets.add(target);
+  targets.forEach(p => {
+    if (p === identity.handle) return;
+    if (isPeerLive(p)) {
+      sendEncryptedToPeer(p, {
+        kind: "group_sync_events", groupId: g.id, members: g.members,
+        bundles: collectGroupBundles(g), events: [], tombstones: [], adminOps: [op]
+      });
+      maybeTriggerDhRatchet(p);
+    } else {
+      sendPresenceHello(p, false);
+      sendSilentWakePing(p, { kind: "group_admin", groupId: g.id, op: op });
+    }
+  });
+
+  openChatInfoModal(); // Refresh sheet immediately
+  updateChatHeaderState();
+  const doneMap = { op_add: target + " is now an Operator", op_rem: "Removed Operator from " + target, ban: "Banned " + target, unban: "Unbanned " + target };
+  showToast(doneMap[action] || "Updated");
+}
+
+function clearActiveChat() {
+  if (!confirm("Clear all messages in this chat from your device?")) return;
+  if (activeMode === "direct") {
+    const t = historyDb[activeId];
+    if (t) {
+      t.messages = [];
+      t.lastPreview = "Chat cleared";
+      outboxDb[activeId] = [];
+    }
+  } else if (activeMode === "group") {
+    const g = ensureGroupFields(groupsDb[activeId]);
+    g.events.forEach(ev => { g.hiddenIds[ev.id] = true; });
+  }
+  persistAll();
+  closeModal("info-modal");
+  renderActiveMessages();
+  showToast("Chat cleared");
+}
+
+function deleteActiveChat() {
+  const label = activeMode === "group" ? "Leave and delete this group from your device?" : ("Delete chat with " + activeId + "?");
+  if (!confirm(label)) return;
+  if (activeMode === "direct") {
+    delete historyDb[activeId];
+    delete outboxDb[activeId];
+    delete delOutboxDb[activeId];
+  } else if (activeMode === "group") {
+    delete groupsDb[activeId];
+  }
+  persistAll();
+  closeModal("info-modal");
+  goBackHome();
+  showToast("Deleted");
+}
+
+function copyActiveGroupInvite() {
+  const g = groupsDb[activeId];
+  if (!g) return;
+  window.PqcBridge.copyText(buildGroupInviteToken(g));
+  closeModal("info-modal");
+  showToast("Group invite link copied");
+}
+
+function resetActivePin() {
+  if (confirm("Reset pinned Ed25519 key for " + activeId + "?")) {
+    window.PqcBridge.resetPeerPin(activeId);
+    closeModal("info-modal");
+    addSys("Pinned key cleared.");
+  }
+}
+
+/* ================= LONG-PRESS MESSAGE MENU (Copy / Delete for Me / Delete for Everyone / Operator Delete) ================= */
+function bindLongPress(el, ctx) {
+  let timer = null;
+  el.addEventListener("touchstart", () => {
+    timer = setTimeout(() => openMsgActionSheet(ctx), 420);
+  }, { passive: true });
+  el.addEventListener("touchend", () => clearTimeout(timer));
+  el.addEventListener("touchmove", () => clearTimeout(timer));
+  el.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    openMsgActionSheet(ctx);
+  });
+}
+
+function openMsgActionSheet(ctx) {
+  selectedMsgCtx = ctx;
+  const body = document.getElementById("msg-modal-body");
+  let html = "";
+  if (ctx.text) {
+    html += '<button class="btn ghost" onclick="copySelectedMsg()">Copy Text</button>';
+  }
+  html += '<button class="btn danger" onclick="deleteSelectedMsg(false)">Delete for Me</button>';
+  let canDelAll = !!(ctx.isMe && ctx.id);
+  let opDel = false;
+  if (ctx.mode === "group" && ctx.id) {
+    const g = groupsDb[ctx.targetId];
+    if (g && isGroupOperator(g, identity.handle)) {
+      canDelAll = true;
+      if (!ctx.isMe) opDel = true;
+    }
+  }
+  if (canDelAll) {
+    html += '<button class="btn danger" onclick="deleteSelectedMsg(true)">' + (opDel ? "Delete for Everyone (Operator)" : "Delete for Everyone") + '</button>';
+  }
+  body.innerHTML = html;
+  openModal("msg-modal");
+}
+
+function copySelectedMsg() {
+  if (selectedMsgCtx && selectedMsgCtx.text) {
+    window.PqcBridge.copyText(selectedMsgCtx.text);
+    showToast("Copied");
+  }
+  closeModal("msg-modal");
+}
+
+function deleteSelectedMsg(forEveryone) {
+  const ctx = selectedMsgCtx;
+  closeModal("msg-modal");
+  if (!ctx) return;
+
+  if (ctx.mode === "direct") {
+    const t = historyDb[ctx.targetId];
+    if (t && t.messages) {
+      t.messages = t.messages.filter(m => m.id !== ctx.id);
+      const last = t.messages.length ? t.messages[t.messages.length - 1] : null;
+      t.lastPreview = last ? (last.kind === "file" ? ("📎 " + last.name) : last.text) : "No messages";
+    }
+    if (outboxDb[ctx.targetId]) {
+      outboxDb[ctx.targetId] = outboxDb[ctx.targetId].filter(x => x.id !== ctx.id);
+    }
+    if (forEveryone) {
+      if (!sendEncryptedToPeer(ctx.targetId, { kind: "del_msg", id: ctx.id })) {
+        if (!delOutboxDb[ctx.targetId]) delOutboxDb[ctx.targetId] = [];
+        if (!delOutboxDb[ctx.targetId].includes(ctx.id)) delOutboxDb[ctx.targetId].push(ctx.id);
+        sendPresenceHello(ctx.targetId, false);
+        sendSilentWakePing(ctx.targetId, { kind: "del_msg", id: ctx.id });
+      }
+    }
+    persistAll();
+    renderActiveMessages();
+    showToast(forEveryone ? "Deleted for everyone" : "Deleted for you");
+  } else if (ctx.mode === "group") {
+    const g = ensureGroupFields(groupsDb[ctx.targetId]);
+    if (!g) return;
+    if (forEveryone) {
+      if (!ctx.isMe && !isGroupOperator(g, identity.handle)) {
+        showToast("Only operators can delete other members' messages");
+        return;
+      }
+      const ts = Date.now();
+      const canonical = "DEL|" + ctx.id + "|" + g.id + "|" + identity.handle + "|" + ts;
+      const sig = window.PqcBridge.signPayload(canonical);
+      const tomb = { id: ctx.id, author: identity.handle, ts: ts, sig: sig };
+      g.tombstones[ctx.id] = tomb;
+      g.events = g.events.filter(e => e.id !== ctx.id);
+      // Broadcast tombstone to ALL group members (live P2P + offline Relay Mode!)
+      Object.keys(g.members).forEach(p => {
+        if (p === identity.handle || isGroupBanned(g, p)) return;
+        if (isPeerLive(p)) {
+          sendEncryptedToPeer(p, {
+            kind: "group_sync_events", groupId: g.id, members: g.members,
+            bundles: collectGroupBundles(g), events: [], tombstones: [tomb], adminOps: []
+          });
+          maybeTriggerDhRatchet(p);
+        } else {
+          sendPresenceHello(p, false);
+          sendSilentWakePing(p, { kind: "group_tomb", groupId: g.id, tomb: tomb });
+        }
+      });
+    } else {
+      g.hiddenIds[ctx.id] = true;
+    }
+    persistAll();
+    renderActiveMessages();
+    showToast(forEveryone ? "Deleted for group" : "Deleted for you");
+  }
+}
+
+/* ================= TAP-TO-PREVIEW (PINCH ZOOM + VIDEO) & NATIVE SAVE ================= */
+function resolveMediaDataUrl(item) {
+  if (!item) return "";
+  if (item.dataUrl) return item.dataUrl;
+  if (item.mediaRef) {
+    const loaded = window.PqcBridge.loadVaultMedia(item.mediaRef);
+    if (loaded) {
+      item.dataUrl = loaded;
+      return loaded;
+    }
+  }
+  return "";
+}
+
+function storeMediaInVault(id, dataUrl) {
+  if (!id || !dataUrl) return "";
+  const safeId = String(id).replace(/[^a-zA-Z0-9_-]/g, "");
+  window.PqcBridge.saveVaultMedia(safeId, dataUrl);
+  return safeId;
+}
+
+function openPreviewById(mid) {
+  const item = mediaCache[mid];
+  const dUrl = resolveMediaDataUrl(item);
+  if (!item || !dUrl) { showToast("Media not available in vault"); return; }
+  currentPreviewItem = { name: item.name, mime: item.mime, size: item.size, dataUrl: dUrl };
+  document.getElementById("pv-name").textContent = item.name || "file";
+  document.getElementById("pv-size").textContent = formatBytes(item.size || 0) + (item.mime ? (" · " + item.mime) : "");
+
+  const body = document.getElementById("pv-body");
+  body.innerHTML = "";
+
+  if (item.mime && item.mime.startsWith("image/")) {
+    const img = document.createElement("img");
+    img.src = dUrl;
+    bindImageZoom(img, body);
+    body.appendChild(img);
+  } else if (item.mime && item.mime.startsWith("video/")) {
+    const vid = document.createElement("video");
+    vid.src = dataUrlToBlobUrl(mid, dUrl, item.mime);
+    vid.controls = true;
+    vid.playsInline = true;
+    vid.autoplay = true;
+    body.appendChild(vid);
+  } else if (isTextPreviewable(item.name, item.mime)) {
+    try {
+      const b64 = dUrl.split(",")[1] || "";
+      const pre = document.createElement("div");
+      pre.className = "preview-text-box";
+      pre.textContent = atob(b64).slice(0, 20000);
+      body.appendChild(pre);
+    } catch (e) { renderBinaryPreviewCard(body, item); }
+  } else {
+    renderBinaryPreviewCard(body, item);
+  }
+  document.getElementById("preview-overlay").classList.add("open");
+}
+
+function bindImageZoom(img, container) {
+  let scale = 1, tx = 0, ty = 0;
+  let startDist = 0, startScale = 1;
+  let dragging = false, startX = 0, startY = 0, startTx = 0, startTy = 0;
+  let lastTap = 0;
+
+  const apply = () => {
+    if (scale <= 1.02) { scale = 1; tx = 0; ty = 0; }
+    img.style.transform = "translate(" + tx + "px, " + ty + "px) scale(" + scale + ")";
+  };
+  const dist = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
+  container.ontouchstart = (e) => {
+    if (e.touches.length === 2) {
+      dragging = false;
+      startDist = dist(e.touches[0], e.touches[1]);
+      startScale = scale;
+    } else if (e.touches.length === 1) {
+      const now = Date.now();
+      if (now - lastTap < 280) {
+        scale = scale > 1.2 ? 1 : 2.5;
+        tx = 0; ty = 0;
+        apply();
+        lastTap = 0;
+        return;
+      }
+      lastTap = now;
+      if (scale > 1) {
+        dragging = true;
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+        startTx = tx; startTy = ty;
+      }
+    }
+  };
+  container.ontouchmove = (e) => {
+    if (e.touches.length === 2 && startDist > 0) {
+      e.preventDefault();
+      scale = Math.min(5, Math.max(1, startScale * (dist(e.touches[0], e.touches[1]) / startDist)));
+      apply();
+    } else if (e.touches.length === 1 && dragging && scale > 1) {
+      e.preventDefault();
+      tx = startTx + (e.touches[0].clientX - startX);
+      ty = startTy + (e.touches[0].clientY - startY);
+      apply();
+    }
+  };
+  container.ontouchend = (e) => {
+    if (e.touches.length < 2) startDist = 0;
+    if (e.touches.length === 0) dragging = false;
+  };
+}
+
+function isTextPreviewable(name, mime) {
+  if (mime && (mime.startsWith("text/") || mime === "application/json")) return true;
+  return /\.(txt|md|json|sh|js|html|css|py|java|xml|log|csv)$/i.test(name || "");
+}
+function renderBinaryPreviewCard(body, item) {
+  const card = document.createElement("div");
+  card.className = "preview-file-card";
+  card.innerHTML = '' + ICO_FILE + '<div style="font-size:15px;font-weight:600;word-break:break-all">' + escapeHtml(item.name) + '</div><div style="font-size:12.5px;color:#9CA3AF;margin-top:6px">' + formatBytes(item.size || 0) + '</div><div style="font-size:12px;color:#9CA3AF;margin-top:12px">Tap Save to Device below to export to Download/QMesh.</div>';
+  body.appendChild(card);
+}
+function closePreview() {
+  const body = document.getElementById("pv-body");
+  const vid = body.querySelector("video");
+  if (vid) { try { vid.pause(); } catch(e){} }
+  body.ontouchstart = null; body.ontouchmove = null; body.ontouchend = null;
+  document.getElementById("preview-overlay").classList.remove("open");
+  currentPreviewItem = null;
+}
+function saveCurrentPreview() { if (currentPreviewItem) saveMediaItem(currentPreviewItem); }
+function saveMediaById(ev, mid) {
+  if (ev) ev.stopPropagation();
+  const item = mediaCache[mid];
+  const dUrl = resolveMediaDataUrl(item);
+  if (item && dUrl) saveMediaItem({ name: item.name, mime: item.mime, size: item.size, dataUrl: dUrl });
+}
+function openSavedMedia(uri, mime) {
+  if (!uri || !window.PqcBridge.openSavedUri(uri, mime || "*/*")) {
+    showToast("Open from Files → Movies/Download/QuantumChats");
+  }
+}
+function saveMediaItem(item) {
+  const res = JSON.parse(window.PqcBridge.saveFileToDevice(item.name, item.mime || "application/octet-stream", item.dataUrl));
+  if (res.ok) showToast("Saved to " + res.path);
+  else showToast("Save failed: " + (res.error || "error"));
+}
+
+/* ================= VOICE PLAYER & ENCRYPTED VOICE RECORDER ================= */
+let activeAudio = null;
+let activeAudioMid = null;
+function formatDur(sec) {
+  const s = Math.max(0, Math.round(sec || 0));
+  return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+}
+function toggleVoicePlay(ev, mid) {
+  if (ev) ev.stopPropagation();
+  const item = mediaCache[mid];
+  const dUrl = resolveMediaDataUrl(item);
+  if (!dUrl) { showToast("Audio not found in vault"); return; }
+
+  const btn = document.getElementById("vp-btn-" + mid);
+  const fill = document.getElementById("vp-fill-" + mid);
+  const durEl = document.getElementById("vp-dur-" + mid);
+
+  if (activeAudio && activeAudioMid === mid) {
+    if (activeAudio.paused) { activeAudio.play(); if (btn) btn.innerHTML = ICO_PAUSE; }
+    else { activeAudio.pause(); if (btn) btn.innerHTML = ICO_PLAY; }
+    return;
+  }
+  if (activeAudio) {
+    try { activeAudio.pause(); } catch(e){}
+    const oldBtn = document.getElementById("vp-btn-" + activeAudioMid);
+    if (oldBtn) oldBtn.innerHTML = ICO_PLAY;
+  }
+
+  const audio = new Audio(dUrl);
+  activeAudio = audio;
+  activeAudioMid = mid;
+  audio.ontimeupdate = () => {
+    if (audio.duration && isFinite(audio.duration)) {
+      if (fill) fill.style.width = Math.min(100, (audio.currentTime / audio.duration) * 100) + "%";
+      if (durEl) durEl.textContent = formatDur(audio.currentTime) + " / " + formatDur(audio.duration);
+    }
+  };
+  audio.onended = () => {
+    if (btn) btn.innerHTML = ICO_PLAY;
+    if (fill) fill.style.width = "0%";
+    activeAudio = null; activeAudioMid = null;
+  };
+  audio.play().then(() => { if (btn) btn.innerHTML = ICO_PAUSE; }).catch(() => showToast("Cannot play audio"));
+}
+
+let mediaRec = null;
+let recChunks = [];
+let recStream = null;
+let recStartTs = 0;
+let recTimerInt = null;
+let recCanceled = false;
+
+function syncComposerBtn() {
+  const inp = document.getElementById("msg-input");
+  const btn = document.getElementById("send-or-mic-btn");
+  if (!inp || !btn) return;
+  btn.innerHTML = inp.value.trim().length > 0 ? ICO_SEND : ICO_MIC;
+}
+
+function onSendOrMicClick() {
+  const inp = document.getElementById("msg-input");
+  if (inp && inp.value.trim().length > 0) sendText();
+  else startVoiceRec();
+}
+
+async function startVoiceRec() {
+  if (!activeId) return;
+  if (activeMode === "group") {
+    const g = groupsDb[activeId];
+    if (g && isGroupBanned(g, identity.handle)) { showToast("You are banned from this group"); return; }
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
+    showToast("Voice recording not supported on this WebView");
+    return;
+  }
+  try {
+    recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    recChunks = [];
+    recCanceled = false;
+    const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus"
+               : MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "";
+    mediaRec = mime ? new MediaRecorder(recStream, { mimeType: mime }) : new MediaRecorder(recStream);
+    mediaRec.ondataavailable = (e) => { if (e.data && e.data.size > 0) recChunks.push(e.data); };
+    mediaRec.onstop = () => {
+      const tracks = recStream ? recStream.getTracks() : [];
+      tracks.forEach(t => t.stop());
+      recStream = null;
+      clearInterval(recTimerInt);
+      document.getElementById("rec-bar").classList.remove("active");
+      document.getElementById("chat-composer").style.display = "flex";
+      if (recCanceled || recChunks.length === 0) return;
+      const durSec = Math.max(1, Math.round((Date.now() - recStartTs) / 1000));
+      const finalMime = (mediaRec && mediaRec.mimeType) ? mediaRec.mimeType.split(";")[0] : "audio/webm";
+      const blob = new Blob(recChunks, { type: finalMime });
+      const reader = new FileReader();
+      reader.onload = () => {
+        const ext = finalMime.includes("mp4") ? "m4a" : "webm";
+        const fname = "voice_" + durSec + "s_" + Date.now() + "." + ext;
+        sendPickedMedia(fname, finalMime, blob.size, reader.result);
+      };
+      reader.readAsDataURL(blob);
+    };
+    recStartTs = Date.now();
+    document.getElementById("rec-timer").textContent = "0:00 · Recording...";
+    document.getElementById("chat-composer").style.display = "none";
+    document.getElementById("rec-bar").classList.add("active");
+    mediaRec.start();
+    recTimerInt = setInterval(() => {
+      const sec = Math.floor((Date.now() - recStartTs) / 1000);
+      document.getElementById("rec-timer").textContent = formatDur(sec) + " · Recording...";
+      if (sec >= 120) stopAndSendVoice();
+    }, 300);
+  } catch (e) {
+    showToast("Microphone permission required");
+  }
+}
+
+function cancelVoiceRec() {
+  recCanceled = true;
+  if (mediaRec && mediaRec.state !== "inactive") mediaRec.stop();
+}
+
+function stopAndSendVoice() {
+  recCanceled = false;
+  if (mediaRec && mediaRec.state !== "inactive") mediaRec.stop();
+}
+
+/* ================= RENDER MESSAGES ================= */
+function renderActiveMessages() {
+  const box = document.getElementById("messages");
+  box.innerHTML = "";
+  if (activeMode === "group") {
+    const g = ensureGroupFields(groupsDb[activeId]);
+    const visible = g.events.filter(e => !g.hiddenIds[e.id] && !g.tombstones[e.id]);
+    visible.forEach(ev => appendGroupBubble(ev));
+  } else if (activeMode === "direct") {
+    const t = historyDb[activeId];
+    ((t && t.messages) || []).forEach(m => appendDirectBubble(m));
+  }
+  box.scrollTop = box.scrollHeight;
+}
+
+function buildMediaBubbleHtml(mid, item) {
+  const dUrl = resolveMediaDataUrl(item);
+  mediaCache[mid] = { name: item.name, mime: item.mime, size: item.size, dataUrl: dUrl, mediaRef: item.mediaRef };
+  if (!dUrl) {
+    return '<div class="file-row">' + ICO_CLIP + '<span class="file-name">' + escapeHtml(item.name || "File") + ' (' + formatBytes(item.size || 0) + ') · Syncing...</span></div>';
+  }
+  const mime = item.mime || "";
+  if (mime.startsWith("audio/")) {
+    const mDur = (item.name || "").match(/voice_(\d+)s_/);
+    const durLabel = mDur ? formatDur(parseInt(mDur[1], 10)) : formatBytes(item.size || 0);
+    return '<div class="voice-box">' +
+      '<button class="voice-play" id="vp-btn-' + mid + '" onclick="toggleVoicePlay(event, \'' + mid + '\')">' + ICO_PLAY + '</button>' +
+      '<div class="voice-mid">' +
+        '<div class="voice-bar-bg"><div class="voice-bar-fill" id="vp-fill-' + mid + '"></div></div>' +
+        '<div class="voice-dur" id="vp-dur-' + mid + '">' + escapeHtml(durLabel) + ' · Voice</div>' +
+      '</div>' +
+      '<button class="save-mini" onclick="saveMediaById(event, \'' + mid + '\')">Save</button>' +
+    '</div>';
+  }
+  if (mime.startsWith("video/")) {
+    const vUrl = dataUrlToBlobUrl(mid, dUrl, mime);
+    return '<div class="vid-thumb-wrap" onclick="openPreviewById(\'' + mid + '\')">' +
+      '<video src="' + vUrl + '#t=0.1" preload="metadata" muted playsinline></video>' +
+      '<div class="vid-play-btn">' + ICO_PLAY + '</div>' +
+    '</div>' +
+    '<div class="file-row" onclick="openPreviewById(\'' + mid + '\')">' + ICO_VID + '<span class="file-name">' + escapeHtml(item.name) + ' (' + formatBytes(item.size || 0) + ')</span><button class="save-mini" onclick="saveMediaById(event, \'' + mid + '\')">Save</button></div>';
+  }
+  let body = mime.startsWith("image/")
+    ? '<img class="thumb" src="' + dUrl + '" onclick="openPreviewById(\'' + mid + '\')" />'
+    : "";
+  body += '<div class="file-row" onclick="openPreviewById(\'' + mid + '\')">' + ICO_CLIP + '<span class="file-name">' + escapeHtml(item.name) + ' (' + formatBytes(item.size || 0) + ')</span><button class="save-mini" onclick="saveMediaById(event, \'' + mid + '\')">Save</button></div>';
+  return body;
+}
+
+function appendDirectBubble(m) {
+  const box = document.getElementById("messages");
+  const el = document.createElement("div");
+  el.className = "msg " + m.side;
+  if (m.id) el.setAttribute("data-mid", m.id);
+  const t = new Date(m.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+  let statusHtml = "";
+  if (m.side === "me") {
+    if (m.status === "queued") statusHtml = '<span class="tick queued">⏱</span>';
+    else if (m.status === "ack") statusHtml = '<span class="tick ack">✓✓</span>';
+    else statusHtml = '<span class="tick">✓</span>';
+  }
+
+  if (m.kind === "stream_saved") {
+    const sUri = (m.uri || "").replace(/'/g, "");
+    const sMime = (m.mime || "*/*").replace(/'/g, "");
+    const btnLbl = (m.mime || "").startsWith("video/") ? "Play" : "Open";
+    el.innerHTML =
+      '<div class="file-row" onclick="openSavedMedia(\'' + sUri + '\', \'' + sMime + '\')">' +
+        ((m.mime || "").startsWith("video/") ? ICO_VID : ICO_CLIP) +
+        '<span class="file-name">' + escapeHtml(m.name || "File") + ' (' + formatBytes(m.size || 0) + ')</span>' +
+        '<button class="save-mini" onclick="event.stopPropagation();openSavedMedia(\'' + sUri + '\', \'' + sMime + '\')">' + btnLbl + '</button>' +
+      '</div><div style="font-size:11px;opacity:0.75;margin-top:4px">' + escapeHtml(m.path || "") + '</div>' +
+      '<div class="meta"><span>' + t + '</span>' + statusHtml + '</div>';
+  } else if (m.kind === "file" && (m.dataUrl || m.mediaRef)) {
+    const mid = m.id || ("mf_" + Math.random().toString(16).slice(2));
+    el.innerHTML = buildMediaBubbleHtml(mid, m) + '<div class="meta"><span>' + t + '</span>' + statusHtml + '</div>';
+  } else if (m.text && m.text.trim().startsWith("qmesh-grp://")) {
+    let gName = "Encrypted Group";
+    try { const d = decodeGroupToken(m.text.trim()); if (d && d.name) gName = d.name; } catch(e) {}
+    const safeTok = m.text.trim().replace(/'/g, "");
+    el.innerHTML =
+      '<div class="invite-card">' +
+        '<div class="invite-card-title"># ' + escapeHtml(gName) + '</div>' +
+        '<div class="invite-card-sub">Tap below to join this P2P + Relay group</div>' +
+        '<button class="save-mini" style="align-self:flex-start;padding:7px 14px;font-size:12px" onclick="event.stopPropagation();joinGroupByToken(\'' + safeTok + '\')">Join Group</button>' +
+      '</div><div class="meta"><span>' + t + '</span>' + statusHtml + '</div>';
+  } else {
+    el.innerHTML = escapeHtml(m.text) + '<div class="meta"><span>' + t + '</span>' + statusHtml + '</div>';
+  }
+
+  bindLongPress(el, { mode: "direct", targetId: activeId, id: m.id, isMe: m.side === "me", text: m.kind === "file" ? "" : m.text });
+  box.appendChild(el);
+  box.scrollTop = box.scrollHeight;
+}
+
+function appendGroupBubble(ev) {
+  const box = document.getElementById("messages");
+  const isMe = ev.author === identity.handle;
+  const el = document.createElement("div");
+  el.className = "msg " + (isMe ? "me" : "peer");
+  const t = new Date(ev.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const gCur = groupsDb[activeId];
+  const opBadge = (gCur && isGroupOperator(gCur, ev.author)) ? ' · OP' : '';
+  const tag = isMe ? "" : ('<div class="sender-tag">' + escapeHtml(ev.author) + opBadge + '</div>');
+
+  if (ev.kind === "stream_saved") {
+    const sUri = (ev.uri || "").replace(/'/g, "");
+    const sMime = (ev.mime || "*/*").replace(/'/g, "");
+    const btnLbl = (ev.mime || "").startsWith("video/") ? "Play" : "Open";
+    el.innerHTML = tag +
+      '<div class="file-row" onclick="openSavedMedia(\'' + sUri + '\', \'' + sMime + '\')">' +
+        ((ev.mime || "").startsWith("video/") ? ICO_VID : ICO_CLIP) +
+        '<span class="file-name">' + escapeHtml(ev.name || "File") + ' (' + formatBytes(ev.size || 0) + ')</span>' +
+        '<button class="save-mini" onclick="event.stopPropagation();openSavedMedia(\'' + sUri + '\', \'' + sMime + '\')">' + btnLbl + '</button>' +
+      '</div><div style="font-size:11px;opacity:0.75;margin-top:4px">' + escapeHtml(ev.path || "") + '</div>' +
+      '<div class="meta"><span>' + t + ' · SIG</span></div>';
+  } else if (ev.kind === "file" && (ev.dataUrl || ev.mediaRef)) {
+    const mid = ev.id || ("gmf_" + Math.random().toString(16).slice(2));
+    el.innerHTML = tag + buildMediaBubbleHtml(mid, ev) + '<div class="meta"><span>' + t + ' · SIG</span></div>';
+  } else {
+    el.innerHTML = tag + escapeHtml(ev.text || "") + '<div class="meta"><span>' + t + ' · SIG</span></div>';
+  }
+  bindLongPress(el, { mode: "group", targetId: activeId, id: ev.id, isMe: isMe, text: ev.kind === "file" ? "" : (ev.text || "") });
+  box.appendChild(el);
+  box.scrollTop = box.scrollHeight;
+}
+
+function addSys(text, isAlert) {
+  const box = document.getElementById("messages");
+  const el = document.createElement("div");
+  el.className = isAlert ? "msg alert" : "msg sys";
+  el.textContent = text;
+  box.appendChild(el);
+  box.scrollTop = box.scrollHeight;
+}
+
+function escapeHtml(s) { return String(s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+function formatBytes(b) { return b < 1024 ? b + " B" : b < 1048576 ? (b/1024).toFixed(1) + " KB" : b < 1073741824 ? (b/1048576).toFixed(1) + " MB" : (b/1073741824).toFixed(2) + " GB"; }
+
+/* ================= AUTO-PRESENCE + SELF-HEALING WEBRTC AUTO-SYNC (v6.2) ================= */
+function connectSignaling() {
+  if (mqttClient && mqttClient.connected) {
+    announcePresenceToAll();
+    return;
+  }
+  if (mqttClient) { try { mqttClient.end(true); } catch(e){} mqttClient = null; }
+  if (typeof mqtt === "undefined") return;
+
+  const broker = settings.brokerUrl || "wss://broker.emqx.io:8084/mqtt";
+  mqttClient = mqtt.connect(broker, {
+    clientId: "qc62_" + Math.random().toString(16).slice(2, 10),
+    clean: true,
+    reconnectPeriod: 2500,
+    keepalive: 25
+  });
+  mqttClient.on("connect", () => {
+    mqttClient.subscribe(window.PqcBridge.hashedTopicFor(identity.handle));
+    document.getElementById("sig-dot").classList.add("ok");
+    announcePresenceToAll();
+    clearInterval(presenceTimer);
+    // Fast 5-second self-healing loop: auto-syncs whenever both phones have internet
+    presenceTimer = setInterval(autoSyncTick, 5000);
+  });
+  mqttClient.on("close", () => {
+    document.getElementById("sig-dot").classList.remove("ok");
+  });
+  mqttClient.on("message", async (_topic, payload) => {
+    try {
+      const env = JSON.parse(payload.toString());
+      if (env.from === identity.handle) return;
+      if (env.type === "hello" || env.type === "hello_ack") {
+        handleIncomingHello(env);
+        return;
+      }
+      const now = Date.now();
+      if (rateMap[env.from + "_" + env.type] && (now - rateMap[env.from + "_" + env.type]) < 700) return;
+      rateMap[env.from + "_" + env.type] = now;
+      if (env.type === "offer") await handleIncomingOffer(env);
+      else if (env.type === "answer") await handleIncomingAnswer(env);
+    } catch (e) {}
+  });
+}
+
+// Reconnect immediately if phone Wi-Fi/5G toggles back ON or WebView becomes visible
+window.addEventListener("online", () => {
+  if (identity && identity.handle) connectSignaling();
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && identity && identity.handle) {
+    if (!mqttClient || !mqttClient.connected) connectSignaling();
+    else announcePresenceToAll();
+  }
+});
+
+let tickCount = 0;
+function autoSyncTick() {
+  tickCount++;
+  if (settings.offlineRelay !== false && (tickCount % 2 === 0)) pollSealedInbox();
+  if (!mqttClient || !mqttClient.connected) return;
+  const now = Date.now();
+
+  // 1. Auto-heal any stale/stuck WebRTC handshake (> 8s without opening)
+  Object.keys(peerConns).forEach(peer => {
+    const c = peerConns[peer];
+    if (c && !isPeerLive(peer) && c.startedAt && (now - c.startedAt) > 8000) {
+      try { if (c.pc) c.pc.close(); } catch(e){}
+      delete peerConns[peer];
+      updateChatHeaderState();
+    }
+  });
+
+  // 2. Fast-ping active chat peer or peers with queued Outbox / Delete packets every 5s; all others every 15s
+  getAllKnownPeers().forEach(peer => {
+    if (isPeerLive(peer)) return;
+    const hasPending = (outboxDb[peer] && outboxDb[peer].length > 0)
+                    || (delOutboxDb[peer] && delOutboxDb[peer].length > 0)
+                    || (activeMode === "direct" && activeId === peer)
+                    || (activeMode === "group" && groupsDb[activeId] && groupsDb[activeId].members && groupsDb[activeId].members[peer]);
+    if (hasPending || (tickCount % 3 === 0)) {
+      sendPresenceHello(peer, false);
+    }
+  });
+}
+
+function announcePresenceToAll() {
+  if (!mqttClient || !mqttClient.connected) return;
+  getAllKnownPeers().forEach(peer => {
+    if (!isPeerLive(peer)) sendPresenceHello(peer, false);
+  });
+}
+
+function sendPresenceHello(target, isAck) {
+  if (!mqttClient || !mqttClient.connected || !target || target === identity.handle) return;
+  mqttClient.publish(window.PqcBridge.hashedTopicFor(target), JSON.stringify({
+    type: isAck ? "hello_ack" : "hello",
+    from: identity.handle,
+    ts: Date.now()
+  }));
+}
+
+function handleIncomingHello(env) {
+  const peer = env.from;
+  if (!peer) return;
+  // If peer sends "hello", they have NO live tunnel to us -> any local "live" conn is a half-open zombie!
+  if (isPeerLive(peer)) {
+    if (env.type === "hello") {
+      try { if (peerConns[peer] && peerConns[peer].pc) peerConns[peer].pc.close(); } catch(e){}
+      delete peerConns[peer];
+      updateChatHeaderState();
+    } else {
+      return;
+    }
+  }
+  // Deterministic tie-breaker prevents WebRTC glare:
+  // Smaller handle ALWAYS initiates the Offer; larger handle replies hello_ack and waits!
+  if (identity.handle < peer) {
+    connectToPeer(peer, true);
+  } else if (env.type === "hello") {
+    sendPresenceHello(peer, true);
+  }
+}
+
+function sendSilentWakePing(targetHandle, payloadObj) {
+  if (settings.offlineRelay === false || !payloadObj) return;
+  try {
+    window.PqcBridge.postSealedDropNative(targetHandle, JSON.stringify(payloadObj));
+  } catch (e) {}
+}
+
+function setupPeerConnection(isInitiator, peer) {
+  if (peerConns[peer] && peerConns[peer].pc) { try { peerConns[peer].pc.close(); } catch(e){} }
+  const pc = new RTCPeerConnection(buildRtcConfig());
+  const conn = {
+    pc: pc, dc: null, pqcReady: false,
+    makingOffer: isInitiator, startedAt: Date.now(), msgsSinceRekey: 0
+  };
+  peerConns[peer] = conn;
+
+  if (isInitiator) {
+    conn.dc = pc.createDataChannel("qchats-pqc-v62", { ordered: true });
+    bindDataChannel(conn, peer);
+  } else {
+    pc.ondatachannel = (ev) => { conn.dc = ev.channel; bindDataChannel(conn, peer); };
+  }
+  pc.onconnectionstatechange = () => {
+    if (peerConns[peer] !== conn) return;
+    if (pc.connectionState === "connected") {
+      clearTimeout(conn.discTimer);
+      conn.discTimer = null;
+      updateChatHeaderState();
+      renderLists();
+    } else if (pc.connectionState === "disconnected") {
+      // "disconnected" is transient (e.g. when Android File Picker opens); allow 4s grace to self-recover
+      clearTimeout(conn.discTimer);
+      conn.discTimer = setTimeout(() => {
+        if (peerConns[peer] === conn && pc.connectionState !== "connected") {
+          try { pc.close(); } catch(e){}
+          conn.pqcReady = false;
+          conn.makingOffer = false;
+          delete peerConns[peer];
+          updateChatHeaderState();
+          renderLists();
+          sendPresenceHello(peer, false);
+        }
+      }, 4000);
+    } else if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+      clearTimeout(conn.discTimer);
+      conn.pqcReady = false;
+      conn.makingOffer = false;
+      delete peerConns[peer];
+      updateChatHeaderState();
+      renderLists();
+    }
+  };
+  return conn;
+}
+
+function bindDataChannel(conn, peer) {
+  const channel = conn.dc;
+  channel.onopen = () => {
+    conn.makingOffer = false;
+    conn.startedAt = 0;
+    updateChatHeaderState();
+    renderLists();
+    // Auto-sync everything immediately: Outbox -> Deletions -> Pending Files -> Groups!
+    flushOutbox(peer);
+    flushDeletes(peer);
+    flushPendingFiles(peer);
+    sendGroupSyncVector(peer, true);
+  };
+  channel.onclose = () => {
+    if (peerConns[peer] === conn) {
+      conn.pqcReady = false;
+      conn.makingOffer = false;
+      delete peerConns[peer];
+      updateChatHeaderState();
+      renderLists();
+    }
+  };
+
+  channel.onmessage = (ev) => {
+    try {
+      const pkt = JSON.parse(ev.data);
+      const res = JSON.parse(window.PqcBridge.decryptMessage(peer, pkt.seq, pkt.iv, pkt.ct));
+      if (!res.ok) { if (activeId === peer) addSys("Blocked tampered/replayed packet", true); return; }
+      const inner = JSON.parse(res.text);
+
+      if (inner.kind === "dh_rekey_req") {
+        const replyPub = window.PqcBridge.respondDhRekey(peer, inner.ephPub);
+        if (replyPub) sendEncryptedToPeer(peer, { kind: "dh_rekey_ack", ephPub: replyPub });
+      } else if (inner.kind === "dh_rekey_ack") {
+        window.PqcBridge.finishDhRekey(peer, inner.ephPub);
+      } else if (inner.kind === "ack") {
+        markMessageAcked(peer, inner.id);
+      } else if (inner.kind === "del_msg") {
+        applyRemoteDirectDelete(peer, inner.id);
+      } else if (inner.kind === "text") {
+        const t = ensureDirectThread(peer);
+        if (!t.messages.some(m => m.id && m.id === inner.id)) {
+          const m = { id: inner.id, side: "peer", kind: "text", text: inner.text, ts: inner.ts || Date.now() };
+          t.messages.push(m);
+          if (t.messages.length > 200) t.messages.shift();
+          t.lastTs = m.ts;
+          t.lastPreview = inner.text;
+          if (!(activeMode === "direct" && activeId === peer)) t.unread = (t.unread || 0) + 1;
+          persistAll();
+          if (activeMode === "direct" && activeId === peer) appendDirectBubble(m);
+          else renderLists();
+        }
+        sendEncryptedToPeer(peer, { kind: "ack", id: inner.id });
+        window.PqcBridge.notifyIfBackground("QMesh · " + peer, "New encrypted message");
+      } else if (inner.kind === "group_join") {
+        handleIncomingGroupJoin(peer, inner);
+      } else if (inner.kind === "group_sync_vec") {
+        handleGroupSyncVector(peer, inner.groups || {}, !!inner.wantReply);
+      } else if (inner.kind === "group_sync_events") {
+        handleIncomingGroupEvents(peer, inner.groupId, inner.members || {}, inner.bundles || {}, inner.events || [], inner.tombstones || [], inner.adminOps || []);
+      } else if (inner.kind === "stream_meta") {
+        const res = JSON.parse(window.PqcBridge.openFileStream(inner.id, inner.name, inner.mime || "application/octet-stream"));
+        if (res.ok) {
+          incomingFiles[inner.id] = {
+            isStream: true, isGroup: !!inner.groupId, groupId: inner.groupId || "",
+            author: inner.author || peer, ts: inner.ts || Date.now(), sig: inner.sig || "",
+            name: inner.name, mime: inner.mime, size: inner.size, total: inner.total,
+            received: 0, savedPath: res.path
+          };
+          if ((inner.groupId && activeMode === "group" && activeId === inner.groupId) || (!inner.groupId && activeMode === "direct" && activeId === peer)) {
+            setXferProgress("Receiving " + inner.name, 0);
+          }
+        }
+      } else if (inner.kind === "stream_chunk") {
+        const f = incomingFiles[inner.id];
+        if (!f || !f.isStream) return;
+        window.PqcBridge.writeFileStreamChunk(inner.id, inner.data);
+        f.received++;
+        if (f.received === f.total || f.received % 8 === 0) {
+          if ((f.isGroup && activeMode === "group" && activeId === f.groupId) || (!f.isGroup && activeMode === "direct" && activeId === peer)) {
+            setXferProgress("Receiving " + f.name + " (" + formatBytes(f.size) + ")", (f.received / f.total) * 100);
+          }
+        }
+      } else if (inner.kind === "stream_done") {
+        const f = incomingFiles[inner.id];
+        if (!f || !f.isStream) return;
+        delete incomingFiles[inner.id];
+        const cls = JSON.parse(window.PqcBridge.closeFileStream(inner.id));
+        const finalPath = (cls && cls.path) ? cls.path : (f.savedPath || "Download/QuantumChats");
+        const finalUri = (cls && cls.uri) ? cls.uri : "";
+        if (f.isGroup) {
+          const g = groupsDb[f.groupId];
+          if (g) {
+            ensureGroupFields(g);
+            const evObj = { id: inner.id, author: f.author, kind: "stream_saved", name: f.name, mime: f.mime, size: f.size, path: finalPath, uri: finalUri, ts: f.ts, sig: f.sig };
+            if (!g.events.some(e => e.id === inner.id)) g.events.push(evObj);
+            if (!(activeMode === "group" && activeId === f.groupId)) g.unread = (g.unread || 0) + 1;
+            persistAll();
+            window.PqcBridge.notifyIfBackground(g.name, "Saved large encrypted file");
+            if (activeMode === "group" && activeId === f.groupId) appendGroupBubble(evObj);
+            else renderLists();
+          }
+        } else {
+          const t = ensureDirectThread(peer);
+          const m = { id: inner.id, side: "peer", kind: "stream_saved", name: f.name, mime: f.mime, size: f.size, path: finalPath, uri: finalUri, ts: Date.now() };
+          t.messages.push(m);
+          t.lastTs = m.ts;
+          t.lastPreview = f.name + " (" + formatBytes(f.size) + ")";
+          if (!(activeMode === "direct" && activeId === peer)) t.unread = (t.unread || 0) + 1;
+          persistAll();
+          window.PqcBridge.notifyIfBackground("Quantum Chats · " + peer, "Saved large encrypted file");
+          if (activeMode === "direct" && activeId === peer) appendDirectBubble(m);
+          else renderLists();
+        }
+        showToast("Saved to " + finalPath);
+      } else if (inner.kind === "group_file_meta") {
+        incomingFiles[inner.id] = {
+          isGroup: true, groupId: inner.groupId, author: inner.author, ts: inner.ts, sig: inner.sig,
+          name: inner.name, mime: inner.mime, size: inner.size, total: inner.total,
+          chunks: new Array(inner.total), received: 0
+        };
+        if (activeMode === "group" && activeId === inner.groupId) addSys("Receiving encrypted group file: " + inner.name + "...");
+      } else if (inner.kind === "group_file_chunk") {
+        const f = incomingFiles[inner.id];
+        if (!f || !f.isGroup) return;
+        f.chunks[inner.idx] = inner.data;
+        f.received++;
+        if (activeMode === "group" && activeId === f.groupId && (f.received === f.total || f.received % 4 === 0)) {
+          setXferProgress("Receiving " + f.name, (f.received / f.total) * 100);
+        }
+        if (f.received === f.total) {
+          delete incomingFiles[inner.id];
+          const g = groupsDb[f.groupId];
+          if (g) {
+            ensureGroupFields(g);
+            const author = (f.author || peer || "").toLowerCase();
+            if (!isGroupBanned(g, author) && !g.tombstones[inner.id]) {
+              const prevIdx = g.events.findIndex(e => e.id === inner.id);
+              if (prevIdx >= 0 && g.events[prevIdx].mediaRef && window.PqcBridge.loadVaultMedia(g.events[prevIdx].mediaRef)) return;
+              const authorPub = g.members[author] || window.PqcBridge.getPeerEdPub(author);
+              const canonical = "F|" + inner.id + "|" + f.groupId + "|" + author + "|" + f.ts + "|" + f.name + "|" + f.size;
+              if (authorPub && window.PqcBridge.verifyRawSig(authorPub, canonical, f.sig || "")) {
+                const dataUrl = "data:" + (f.mime || "application/octet-stream") + ";base64," + f.chunks.join("");
+                const mRef = storeMediaInVault(inner.id, dataUrl);
+                const evObj = { id: inner.id, author: author, kind: "file", name: f.name, mime: f.mime, size: f.size, dataUrl: dataUrl, mediaRef: mRef, ts: f.ts, sig: f.sig };
+                const storable = { id: inner.id, author: author, kind: "file", name: f.name, mime: f.mime, size: f.size, mediaRef: mRef, ts: f.ts, sig: f.sig };
+                if (prevIdx >= 0) g.events[prevIdx] = storable;
+                else g.events.push(storable);
+                g.events.sort((a, b) => (a.ts - b.ts) || a.author.localeCompare(b.author));
+                if (!(activeMode === "group" && activeId === f.groupId)) g.unread = (g.unread || 0) + 1;
+                persistAll();
+                window.PqcBridge.notifyIfBackground(g.name, "Received encrypted group file");
+                if (activeMode === "group" && activeId === f.groupId) { if (prevIdx >= 0) renderActiveMessages(); else appendGroupBubble(evObj); }
+                else renderLists();
+              }
+            }
+          }
+        }
+      } else if (inner.kind === "file_meta") {
+        incomingFiles[inner.id] = { name: inner.name, mime: inner.mime, size: inner.size, total: inner.total, chunks: new Array(inner.total), received: 0 };
+        if (activeMode === "direct" && activeId === peer) addSys("Receiving encrypted file: " + inner.name + "...");
+      } else if (inner.kind === "file_chunk") {
+        const f = incomingFiles[inner.id];
+        if (!f) return;
+        f.chunks[inner.idx] = inner.data;
+        f.received++;
+        if (activeMode === "direct" && activeId === peer && (f.received === f.total || f.received % 4 === 0)) {
+          setXferProgress("Receiving " + f.name, (f.received / f.total) * 100);
+        }
+        if (f.received === f.total) {
+          const dataUrl = "data:" + (f.mime || "application/octet-stream") + ";base64," + f.chunks.join("");
+          const mRef = storeMediaInVault(inner.id, dataUrl);
+          const m = { id: inner.id, side: "peer", kind: "file", name: f.name, mime: f.mime, size: f.size, dataUrl: dataUrl, mediaRef: mRef, ts: Date.now() };
+          delete incomingFiles[inner.id];
+          const t = ensureDirectThread(peer);
+          const storable = { id: inner.id, side: "peer", kind: "file", name: f.name, mime: f.mime, size: f.size, mediaRef: mRef, ts: m.ts };
+          t.messages.push(storable);
+          t.lastTs = m.ts;
+          t.lastPreview = "📎 " + f.name;
+          if (!(activeMode === "direct" && activeId === peer)) t.unread = (t.unread || 0) + 1;
+          persistAll();
+          window.PqcBridge.notifyIfBackground("QMesh · " + peer, "Received encrypted file");
+          if (activeMode === "direct" && activeId === peer) appendDirectBubble(m);
+          else renderLists();
+        }
+      }
+    } catch (e) {}
+  };
+}
+
+// Fast ICE gathering: resolves as soon as we get an IPv4 srflx/relay candidate (+350ms grace) or max 1.8s
+function waitIceComplete(peerConn) {
+  return new Promise(resolve => {
+    if (peerConn.iceGatheringState === "complete") return resolve();
+    let done = false;
+    let graceTimer = null;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(maxTimer);
+      clearTimeout(graceTimer);
+      peerConn.removeEventListener("icegatheringstatechange", onState);
+      peerConn.removeEventListener("icecandidate", onCand);
+      resolve();
+    };
+    const onState = () => { if (peerConn.iceGatheringState === "complete") finish(); };
+    const onCand = (ev) => {
+      if (!ev.candidate) { finish(); return; }
+      const c = ev.candidate.candidate || "";
+      if ((c.includes(" typ srflx ") || c.includes(" typ relay ")) && !graceTimer) {
+        graceTimer = setTimeout(finish, 350);
+      }
+    };
+    peerConn.addEventListener("icegatheringstatechange", onState);
+    peerConn.addEventListener("icecandidate", onCand);
+    const maxTimer = setTimeout(finish, 1800);
+  });
+}
+
+async function connectToPeer(target, force) {
+  if (!target || target === identity.handle || !mqttClient || !mqttClient.connected) return;
+  const existing = peerConns[target];
+  if (isPeerLive(target)) return;
+  // Allow fresh retry if previous attempt is older than 6 seconds or forced
+  if (!force && existing && existing.startedAt && (Date.now() - existing.startedAt) < 6000) return;
+
+  sendSilentWakePing(target);
+  const conn = setupPeerConnection(true, target);
+
+  try {
+    const offer = await conn.pc.createOffer();
+    await conn.pc.setLocalDescription(offer);
+    await waitIceComplete(conn.pc);
+
+    const body = JSON.stringify({
+      type: "offer", from: identity.handle, ts: Date.now(),
+      sdp: conn.pc.localDescription, kemPub: identity.kemPub, xPub: identity.xPub, edPub: identity.edPub
+    });
+    const sig = window.PqcBridge.signPayload(body);
+    mqttClient.publish(window.PqcBridge.hashedTopicFor(target), JSON.stringify({ type: "offer", from: identity.handle, body: body, sig: sig }));
+  } catch (e) {
+    conn.makingOffer = false;
+  }
+}
+
+async function handleIncomingOffer(envelope) {
+  if (!envelope.body || !envelope.sig) return;
+  const msg = JSON.parse(envelope.body);
+  const peer = msg.from;
+
+  // Glare collision guard: only ignore if we are actively making a fresh (<6s) offer AND have smaller handle
+  const existing = peerConns[peer];
+  if (existing && existing.makingOffer && (Date.now() - existing.startedAt) < 6000 && identity.handle < peer) {
+    return;
+  }
+
+  const verify = JSON.parse(window.PqcBridge.verifyAndPinPeer(peer, msg.edPub, envelope.body, envelope.sig, msg.ts || 0));
+  if (!verify.ok) { if (activeId === peer) addSys("SECURITY BLOCK: " + verify.reason, true); return; }
+
+  const conn = setupPeerConnection(false, peer);
+  window.PqcBridge.cachePeerBundle(peer, msg.kemPub, msg.xPub, msg.edPub);
+  const pqc = JSON.parse(window.PqcBridge.initiateHybridHandshake(peer, msg.kemPub, msg.xPub, msg.edPub));
+  if (!pqc.ok) return;
+  conn.pqcReady = true;
+
+  await conn.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+  const answer = await conn.pc.createAnswer();
+  await conn.pc.setLocalDescription(answer);
+  await waitIceComplete(conn.pc);
+
+  const replyBody = JSON.stringify({
+    type: "answer", from: identity.handle, ts: Date.now(),
+    sdp: conn.pc.localDescription, kemCt: pqc.kemCt, kemPub: identity.kemPub, xPub: pqc.xPub, edPub: identity.edPub
+  });
+  const sig = window.PqcBridge.signPayload(replyBody);
+  mqttClient.publish(window.PqcBridge.hashedTopicFor(peer), JSON.stringify({ type: "answer", from: identity.handle, body: replyBody, sig: sig }));
+}
+
+async function handleIncomingAnswer(envelope) {
+  if (!envelope.body || !envelope.sig) return;
+  const msg = JSON.parse(envelope.body);
+  const peer = msg.from;
+  const conn = peerConns[peer];
+  if (!conn || !conn.pc || conn.pc.signalingState !== "have-local-offer") return;
+
+  const verify = JSON.parse(window.PqcBridge.verifyAndPinPeer(peer, msg.edPub, envelope.body, envelope.sig, msg.ts || 0));
+  if (!verify.ok) { if (activeId === peer) addSys("SECURITY BLOCK: " + verify.reason, true); return; }
+
+  if (msg.kemPub) window.PqcBridge.cachePeerBundle(peer, msg.kemPub, msg.xPub, msg.edPub);
+  const pqc = JSON.parse(window.PqcBridge.completeHybridHandshake(peer, msg.kemCt, msg.xPub, msg.edPub));
+  if (!pqc.ok) return;
+  conn.pqcReady = true;
+  await conn.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+}
+
+function sendEncryptedToPeer(peer, obj) {
+  const conn = peerConns[peer];
+  if (!conn || !conn.dc || conn.dc.readyState !== "open" || !conn.pqcReady) return false;
+  const enc = JSON.parse(window.PqcBridge.encryptMessage(peer, JSON.stringify(obj)));
+  if (!enc.ok) return false;
+  conn.dc.send(JSON.stringify({ seq: enc.seq, iv: enc.iv, ct: enc.ct }));
+  return true;
+}
+
+function maybeTriggerDhRatchet(peer) {
+  const conn = peerConns[peer];
+  if (!conn) return;
+  conn.msgsSinceRekey++;
+  if (conn.msgsSinceRekey >= DH_RATCHET_INTERVAL) {
+    conn.msgsSinceRekey = 0;
+    const ephPub = window.PqcBridge.startDhRekey(peer);
+    if (ephPub) sendEncryptedToPeer(peer, { kind: "dh_rekey_req", ephPub: ephPub });
+  }
+}
+
+/* ================= OUTBOX & DELETE-FOR-EVERYONE FLUSH ================= */
+function flushOutbox(peer) {
+  const queue = outboxDb[peer];
+  if (!queue || queue.length === 0) return;
+  const remaining = [];
+  queue.forEach(item => {
+    const ok = sendEncryptedToPeer(peer, { kind: "text", id: item.id, text: item.text, ts: item.ts });
+    if (ok) { updateMsgStatus(peer, item.id, "sent"); maybeTriggerDhRatchet(peer); }
+    else remaining.push(item);
+  });
+  outboxDb[peer] = remaining;
+  persistAll();
+  if (activeMode === "direct" && activeId === peer) renderActiveMessages();
+}
+
+function flushDeletes(peer) {
+  const dels = delOutboxDb[peer];
+  if (!dels || dels.length === 0) return;
+  const remaining = [];
+  dels.forEach(id => {
+    if (!sendEncryptedToPeer(peer, { kind: "del_msg", id: id })) remaining.push(id);
+  });
+  delOutboxDb[peer] = remaining;
+  persistAll();
+}
+
+function applyRemoteDirectDelete(peer, msgId) {
+  const t = historyDb[peer];
+  if (!t || !t.messages) return;
+  t.messages = t.messages.filter(m => m.id !== msgId);
+  const last = t.messages.length ? t.messages[t.messages.length - 1] : null;
+  t.lastPreview = last ? (last.kind === "file" ? ("📎 " + last.name) : last.text) : "Message deleted";
+  persistAll();
+  if (activeMode === "direct" && activeId === peer) renderActiveMessages();
+  else renderLists();
+}
+
+function updateMsgStatus(peer, msgId, status) {
+  const t = historyDb[peer];
+  if (!t || !t.messages) return;
+  const found = t.messages.find(m => m.id === msgId);
+  if (found) found.status = status;
+}
+
+function markMessageAcked(peer, msgId) {
+  updateMsgStatus(peer, msgId, "ack");
+  if (outboxDb[peer]) outboxDb[peer] = outboxDb[peer].filter(x => x.id !== msgId);
+  persistAll();
+  if (activeMode === "direct" && activeId === peer) {
+    const el = document.querySelector('[data-mid="' + msgId + '"] .tick');
+    if (el) { el.className = "tick ack"; el.textContent = "✓✓"; }
+  } else renderLists();
+}
+
+/* ================= AUTO GROUP DELTA SYNC (Events + Operator Tombstones + Signed Governance) ================= */
+function handleIncomingGroupJoin(peer, pkt) {
+  const gid = pkt.groupId;
+  const g = groupsDb[gid];
+  if (!g) return;
+  ensureGroupFields(g);
+  const jHandle = (pkt.handle || peer || "").toLowerCase();
+  if (!jHandle || isGroupBanned(g, jHandle)) {
+    // Send them the ban op so their UI locks immediately
+    if (isGroupBanned(g, jHandle)) {
+      sendEncryptedToPeer(peer, {
+        kind: "group_sync_events", groupId: gid, members: g.members,
+        bundles: collectGroupBundles(g), events: [], tombstones: [], adminOps: g.adminOps || []
+      });
+    }
+    return;
+  }
+  if (g.joinCode && pkt.joinCode !== g.joinCode) return;
+  const canonical = "JOIN|" + gid + "|" + jHandle + "|" + (pkt.ts || 0);
+  if (!pkt.edPub || !window.PqcBridge.verifyRawSig(pkt.edPub, canonical, pkt.sig || "")) return;
+
+  g.members[jHandle] = pkt.edPub;
+  window.PqcBridge.pinPeerKey(jHandle, pkt.edPub);
+  if (pkt.kemPub && pkt.xPub) {
+    window.PqcBridge.cachePeerBundle(jHandle, pkt.kemPub, pkt.xPub, pkt.edPub);
+  }
+  persistAll();
+  updateChatHeaderState();
+  // Immediately sync full history + governance to the newly joined member
+  sendGroupSyncVector(peer, true);
+}
+
+function sendGroupSyncVector(peer, wantReply) {
+  const vec = {};
+  Object.keys(groupsDb).forEach(gid => {
+    const g = ensureGroupFields(groupsDb[gid]);
+    if (g.members && g.members[peer]) {
+      vec[gid] = {
+        members: g.members,
+        bundles: collectGroupBundles(g),
+        eventIds: g.events.map(e => e.id),
+        tombIds: Object.keys(g.tombstones),
+        adminOpIds: (g.adminOps || []).map(o => o.id)
+      };
+    }
+  });
+  if (Object.keys(vec).length > 0) {
+    sendEncryptedToPeer(peer, { kind: "group_sync_vec", wantReply: !!wantReply, groups: vec });
+  }
+}
+
+function handleGroupSyncVector(peer, peerGroups, wantReply) {
+  let changed = false;
+  const peerEdPub = window.PqcBridge.getPeerEdPub(peer);
+
+  Object.keys(peerGroups).forEach(gid => {
+    const g = groupsDb[gid];
+    if (!g) return;
+    ensureGroupFields(g);
+
+    const peerIsBanned = isGroupBanned(g, peer);
+    if (!peerIsBanned && peerEdPub && !g.members[peer]) { g.members[peer] = peerEdPub; changed = true; }
+
+    const info = peerGroups[gid] || {};
+    if (!peerIsBanned && info.members) {
+      Object.keys(info.members).forEach(h => {
+        const hl = h.toLowerCase();
+        if (!g.members[hl] && info.members[h]) {
+          g.members[hl] = info.members[h];
+          window.PqcBridge.pinPeerKey(hl, info.members[h]);
+          changed = true;
+        }
+      });
+    }
+    if (info.bundles) {
+      Object.keys(info.bundles).forEach(h => {
+        const b = info.bundles[h];
+        if (b && b.kemPub && b.xPub) {
+          window.PqcBridge.cachePeerBundle(h.toLowerCase(), b.kemPub, b.xPub, g.members[h.toLowerCase()] || "");
+        }
+      });
+    }
+
+    const knownEvs = new Set(info.eventIds || []);
+    const knownTombs = new Set(info.tombIds || []);
+    const knownOps = new Set(info.adminOpIds || []);
+    // Do not send new messages to a banned peer—only send them the adminOps so they see their ban status!
+    const missingEvs = peerIsBanned ? [] : g.events.filter(e => !knownEvs.has(e.id) && !g.tombstones[e.id]);
+    const missingTombs = peerIsBanned ? [] : Object.values(g.tombstones).filter(tb => !knownTombs.has(tb.id));
+    const missingOps = (g.adminOps || []).filter(o => !knownOps.has(o.id));
+
+    if (missingEvs.length > 0 || missingTombs.length > 0 || missingOps.length > 0) {
+      sendEncryptedToPeer(peer, {
+        kind: "group_sync_events", groupId: gid, members: g.members,
+        bundles: collectGroupBundles(g),
+        events: missingEvs, tombstones: missingTombs, adminOps: missingOps
+      });
+    }
+  });
+
+  if (changed) { persistAll(); updateChatHeaderState(); }
+  if (wantReply) sendGroupSyncVector(peer, false);
+}
+
+function handleIncomingGroupEvents(peer, gid, membersMap, bundlesMap, events, tombstones, adminOps) {
+  const g = groupsDb[gid];
+  if (!g) return;
+  ensureGroupFields(g);
+
+  const peerEdPub = window.PqcBridge.getPeerEdPub(peer);
+  if (!isGroupBanned(g, peer) && peerEdPub && !g.members[peer]) g.members[peer] = peerEdPub;
+
+  if (!isGroupBanned(g, peer)) {
+    Object.keys(membersMap || {}).forEach(h => {
+      const hl = h.toLowerCase();
+      if (!g.members[hl] && membersMap[h]) {
+        g.members[hl] = membersMap[h];
+        window.PqcBridge.pinPeerKey(hl, membersMap[h]);
+      }
+    });
+    Object.keys(bundlesMap || {}).forEach(h => {
+      const b = bundlesMap[h];
+      if (b && b.kemPub && b.xPub) {
+        window.PqcBridge.cachePeerBundle(h.toLowerCase(), b.kemPub, b.xPub, g.members[h.toLowerCase()] || "");
+      }
+    });
+  }
+
+  let updated = false;
+
+  // 1. Apply verified governance adminOps FIRST so operators & bans are up-to-date!
+  const knownOpIds = new Set((g.adminOps || []).map(o => o.id));
+  let govChanged = false;
+  (adminOps || []).forEach(op => {
+    if (!op || !op.id || knownOpIds.has(op.id)) return;
+    const actor = (op.actor || "").toLowerCase();
+    const actorPub = (actor === g.owner && g.ownerPub) ? g.ownerPub : (g.members[actor] || "");
+    if (!actorPub) return;
+    const canonical = "OP|" + op.id + "|" + gid + "|" + op.action + "|" + (op.target || "").toLowerCase() + "|" + actor + "|" + op.ts;
+    if (!window.PqcBridge.verifyRawSig(actorPub, canonical, op.sig)) return;
+    g.adminOps.push(op);
+    knownOpIds.add(op.id);
+    govChanged = true;
+    updated = true;
+  });
+  if (govChanged) recomputeGroupGovernance(g);
+
+  // 2. Apply verified delete tombstones (original author OR verified Operator!)
+  (tombstones || []).forEach(tb => {
+    if (!tb || !tb.id || g.tombstones[tb.id]) return;
+    const tbActor = (tb.author || "").toLowerCase();
+    const actorPub = (tbActor === g.owner && g.ownerPub) ? g.ownerPub : (g.members[tbActor] || "");
+    if (!actorPub) return;
+    const canonical = "DEL|" + tb.id + "|" + gid + "|" + tbActor + "|" + tb.ts;
+    if (!window.PqcBridge.verifyRawSig(actorPub, canonical, tb.sig)) return;
+
+    const existingEv = g.events.find(e => e.id === tb.id);
+    const isOp = isGroupOperator(g, tbActor);
+    if (!isOp && existingEv && existingEv.author.toLowerCase() !== tbActor) return;
+
+    g.tombstones[tb.id] = tb;
+    g.events = g.events.filter(e => e.id !== tb.id);
+    updated = true;
+  });
+
+  // 3. Apply verified messages (reject banned authors!)
+  const existingIds = new Set(g.events.map(e => e.id));
+  let added = 0;
+  (events || []).forEach(ev => {
+    if (!ev || !ev.id || existingIds.has(ev.id) || g.tombstones[ev.id]) return;
+    const author = (ev.author || "").toLowerCase();
+    if (isGroupBanned(g, author)) return;
+    const authorPub = g.members[author];
+    if (!authorPub) return;
+    const canonical = (ev.kind === "file")
+      ? ("F|" + ev.id + "|" + gid + "|" + author + "|" + ev.ts + "|" + (ev.name || "") + "|" + (ev.size || 0))
+      : (ev.id + "|" + gid + "|" + author + "|" + ev.ts + "|" + (ev.text || ""));
+    if (!window.PqcBridge.verifyRawSig(authorPub, canonical, ev.sig)) return;
+    g.events.push(ev);
+    existingIds.add(ev.id);
+    added++;
+    updated = true;
+  });
+
+  if (updated) {
+    g.events.sort((a, b) => (a.ts - b.ts) || a.author.localeCompare(b.author));
+    if (g.events.length > 300) g.events = g.events.slice(-300);
+    if (added > 0 && !(activeMode === "group" && activeId === gid)) g.unread = (g.unread || 0) + added;
+    persistAll();
+    if (added > 0) window.PqcBridge.notifyIfBackground(g.name, "New group message");
+    if (activeMode === "group" && activeId === gid) renderActiveMessages();
+    else renderLists();
+  }
+  updateChatHeaderState();
+}
+
+/* ================= SEND TEXT & FILES ================= */
+function sendText() {
+  const inp = document.getElementById("msg-input");
+  const text = inp.value.trim();
+  if (!text || !activeId) return;
+  inp.value = "";
+  syncComposerBtn();
+
+  if (activeMode === "group") {
+    const g = ensureGroupFields(groupsDb[activeId]);
+    if (!g) return;
+    if (isGroupBanned(g, identity.handle)) {
+      showToast("You are banned from this group");
+      updateChatHeaderState();
+      return;
+    }
+    const id = "ge_" + Date.now() + "_" + Math.random().toString(16).slice(2, 6);
+    const ts = Date.now();
+    const canonical = id + "|" + g.id + "|" + identity.handle + "|" + ts + "|" + text;
+    const sig = window.PqcBridge.signPayload(canonical);
+    const ev = { id: id, author: identity.handle, ts: ts, text: text, sig: sig };
+    g.events.push(ev);
+    persistAll();
+    appendGroupBubble(ev);
+
+    Object.keys(g.members).forEach(p => {
+      if (p === identity.handle || isGroupBanned(g, p)) return;
+      if (isPeerLive(p)) {
+        sendEncryptedToPeer(p, {
+          kind: "group_sync_events", groupId: g.id, members: g.members,
+          bundles: collectGroupBundles(g), events: [ev], tombstones: [], adminOps: []
+        });
+        maybeTriggerDhRatchet(p);
+      } else {
+        sendPresenceHello(p, false);
+        sendSilentWakePing(p, { kind: "group_ev", groupId: g.id, ev: ev });
+      }
+    });
+    return;
+  }
+
+  const msgId = "m_" + Date.now() + "_" + Math.random().toString(16).slice(2, 6);
+  const ts = Date.now();
+  let status = "queued";
+
+  if (isPeerLive(activeId) && sendEncryptedToPeer(activeId, { kind: "text", id: msgId, text: text, ts: ts })) {
+    status = "sent";
+    maybeTriggerDhRatchet(activeId);
+  } else {
+    if (!outboxDb[activeId]) outboxDb[activeId] = [];
+    outboxDb[activeId].push({ id: msgId, text: text, ts: ts });
+    sendPresenceHello(activeId, false);
+    sendSilentWakePing(activeId, { kind: "text", id: msgId, text: text, ts: ts });
+  }
+
+  const t = ensureDirectThread(activeId);
+  const m = { id: msgId, side: "me", kind: "text", text: text, ts: ts, status: status };
+  t.messages.push(m);
+  if (t.messages.length > 200) t.messages.shift();
+  t.lastTs = ts;
+  t.lastPreview = text;
+  persistAll();
+  appendDirectBubble(m);
+}
+
+async function transmitFileItem(peer, item) {
+  if (!isPeerLive(peer)) return false;
+  if (activeMode === "direct" && activeId === peer) {
+    addSys("Encrypting & sending " + item.name + " (" + formatBytes(item.size) + ")...");
+  }
+  const b64 = item.dataUrl.split(",")[1] || "";
+  const step = 21844;
+  const total = Math.max(1, Math.ceil(b64.length / step));
+
+  if (!sendEncryptedToPeer(peer, {
+    kind: "file_meta", id: item.fileId, name: item.name,
+    mime: item.mime || "application/octet-stream", size: item.size, total: total
+  })) return false;
+
+  const conn = peerConns[peer];
+  for (let i = 0; i < total; i++) {
+    if (!isPeerLive(peer)) return false;
+    while (conn && conn.dc && conn.dc.bufferedAmount > 512 * 1024) {
+      await new Promise(r => setTimeout(r, 30));
+    }
+    if (!sendEncryptedToPeer(peer, {
+      kind: "file_chunk", id: item.fileId, idx: i, data: b64.slice(i * step, (i + 1) * step)
+    })) { hideXferProgress(); return false; }
+    if (activeMode === "direct" && activeId === peer && (i === total - 1 || i % 4 === 0)) {
+      setXferProgress("Sending " + item.name, ((i + 1) / total) * 100);
+    }
+  }
+  maybeTriggerDhRatchet(peer);
+
+  const mRef = storeMediaInVault(item.fileId, item.dataUrl);
+  const m = { id: item.fileId, side: "me", kind: "file", name: item.name, mime: item.mime, size: item.size, dataUrl: item.dataUrl, mediaRef: mRef, ts: Date.now(), status: "sent" };
+  const t = ensureDirectThread(peer);
+  const storable = { id: item.fileId, side: "me", kind: "file", name: item.name, mime: item.mime, size: item.size, mediaRef: mRef, ts: m.ts, status: "sent" };
+  t.messages.push(storable);
+  t.lastTs = m.ts;
+  t.lastPreview = "📎 " + item.name;
+  persistAll();
+  if (activeMode === "direct" && activeId === peer) appendDirectBubble(m);
+  else renderLists();
+  return true;
+}
+
+async function flushPendingFiles(peer) {
+  const q = pendingFiles[peer];
+  if (q && q.length > 0) {
+    pendingFiles[peer] = [];
+    for (const item of q) {
+      const ok = await transmitFileItem(peer, item);
+      if (!ok) {
+        if (!pendingFiles[peer]) pendingFiles[peer] = [];
+        pendingFiles[peer].push(item);
+      }
+    }
+  }
+  const gq = pendingGroupFiles[peer];
+  if (gq && gq.length > 0) {
+    pendingGroupFiles[peer] = [];
+    for (const entry of gq) {
+      const ok = await transmitGroupFileToPeer(peer, entry.gid, entry.evObj);
+      if (!ok) {
+        if (!pendingGroupFiles[peer]) pendingGroupFiles[peer] = [];
+        pendingGroupFiles[peer].push(entry);
+      }
+    }
+  }
+  const sq = pendingStreams[peer];
+  if (sq && sq.length > 0) {
+    pendingStreams[peer] = [];
+    for (const st of sq) {
+      if ((st.groupId && activeMode === "group" && activeId === st.groupId) || (!st.groupId && activeMode === "direct" && activeId === peer)) {
+        addSys("Peer online! Auto-streaming " + st.file.name + " (" + formatBytes(st.file.size) + ")...");
+      }
+      const ok = await streamLargeFileToPeer(peer, st.file, st.sid, st.groupId, st.ts, st.sig);
+      if (ok) {
+        if (st.groupId) {
+          const g = groupsDb[st.groupId];
+          if (g && !g.events.some(e => e.id === st.sid)) {
+            const evObj = { id: st.sid, author: identity.handle, kind: "text", text: "Streamed " + st.file.name + " (" + formatBytes(st.file.size) + ") · PQC P2P", ts: st.ts, sig: st.sig };
+            g.events.push(evObj);
+            persistAll();
+            if (activeMode === "group" && activeId === st.groupId) appendGroupBubble(evObj);
+          }
+        } else {
+          const t = ensureDirectThread(peer);
+          const m = { id: st.sid, side: "me", kind: "text", text: "Streamed " + st.file.name + " (" + formatBytes(st.file.size) + ") · PQC P2P", ts: Date.now(), status: "sent" };
+          t.messages.push(m);
+          t.lastTs = m.ts;
+          t.lastPreview = st.file.name + " (" + formatBytes(st.file.size) + ")";
+          persistAll();
+          if (activeMode === "direct" && activeId === peer) appendDirectBubble(m);
+        }
+      } else {
+        if (!pendingStreams[peer]) pendingStreams[peer] = [];
+        pendingStreams[peer].push(st);
+      }
+    }
+  }
+}
+
+async function transmitGroupFileToPeer(peer, gid, evObj) {
+  if (!isPeerLive(peer)) return false;
+  const b64 = (evObj.dataUrl || "").split(",")[1] || "";
+  const step = 21844;
+  const total = Math.max(1, Math.ceil(b64.length / step));
+
+  if (!sendEncryptedToPeer(peer, {
+    kind: "group_file_meta", id: evObj.id, groupId: gid,
+    author: evObj.author, ts: evObj.ts, sig: evObj.sig,
+    name: evObj.name, mime: evObj.mime || "application/octet-stream", size: evObj.size, total: total
+  })) return false;
+
+  const conn = peerConns[peer];
+  for (let i = 0; i < total; i++) {
+    if (!isPeerLive(peer)) return false;
+    while (conn && conn.dc && conn.dc.bufferedAmount > 512 * 1024) {
+      await new Promise(r => setTimeout(r, 30));
+    }
+    if (!sendEncryptedToPeer(peer, {
+      kind: "group_file_chunk", id: evObj.id, idx: i, data: b64.slice(i * step, (i + 1) * step)
+    })) { hideXferProgress(); return false; }
+    if (activeMode === "group" && activeId === gid && (i === total - 1 || i % 4 === 0)) {
+      setXferProgress("Sending " + evObj.name, ((i + 1) / total) * 100);
+    }
+  }
+  maybeTriggerDhRatchet(peer);
+  return true;
+}
+
+function readBlobSliceB64(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve((r.result || "").split(",")[1] || "");
+    r.onerror = reject;
+    r.readAsDataURL(blob);
+  });
+}
+
+async function streamLargeFileToPeer(peer, file, streamId, groupId, ts, sig) {
+  if (!isPeerLive(peer)) return false;
+  const total = Math.max(1, Math.ceil(file.size / STREAM_CHUNK_BYTES));
+  if (!sendEncryptedToPeer(peer, {
+    kind: "stream_meta", id: streamId, groupId: groupId || "",
+    author: identity.handle, ts: ts, sig: sig || "",
+    name: file.name, mime: file.type || "application/octet-stream",
+    size: file.size, total: total
+  })) return false;
+
+  const conn = peerConns[peer];
+  for (let i = 0; i < total; i++) {
+    if (!isPeerLive(peer)) { hideXferProgress(); return false; }
+    while (conn && conn.dc && conn.dc.bufferedAmount > 1024 * 1024) {
+      await new Promise(r => setTimeout(r, 25));
+    }
+    const slice = file.slice(i * STREAM_CHUNK_BYTES, Math.min(file.size, (i + 1) * STREAM_CHUNK_BYTES));
+    const b64 = await readBlobSliceB64(slice);
+    if (!sendEncryptedToPeer(peer, { kind: "stream_chunk", id: streamId, idx: i, data: b64 })) {
+      hideXferProgress();
+      return false;
+    }
+    if (i === total - 1 || i % 8 === 0) {
+      setXferProgress("Sending " + file.name + " (" + formatBytes(file.size) + ")", ((i + 1) / total) * 100);
+    }
+  }
+  sendEncryptedToPeer(peer, { kind: "stream_done", id: streamId });
+  maybeTriggerDhRatchet(peer);
+  return true;
+}
+
+async function handleFilePicked(ev) {
+  const file = ev.target.files && ev.target.files[0];
+  ev.target.value = "";
+  if (!file || !activeId) return;
+
+  // Large files (> 12 MB, including 50 MB, 500 MB, 1 GB+): stream 48 KB slices directly with full PQC encryption!
+  if (file.size > INLINE_MEDIA_MAX) {
+    promptBgIfLargeFile(file.size, file.name);
+    const sid = "st_" + Date.now() + "_" + Math.random().toString(16).slice(2, 6);
+    const ts = Date.now();
+    if (activeMode === "group") {
+      const gid = activeId;
+      const g = ensureGroupFields(groupsDb[gid]);
+      if (!g || isGroupBanned(g, identity.handle)) { showToast("Cannot send in this group"); return; }
+      const allPeers = Object.keys(g.members).filter(p => p !== identity.handle && !isGroupBanned(g, p));
+      const sig = window.PqcBridge.signPayload("F|" + sid + "|" + gid + "|" + identity.handle + "|" + ts + "|" + file.name + "|" + file.size);
+      const livePeers = allPeers.filter(p => isPeerLive(p));
+      const offPeers = allPeers.filter(p => !isPeerLive(p));
+      offPeers.forEach(p => {
+        if (!pendingStreams[p]) pendingStreams[p] = [];
+        pendingStreams[p].push({ file: file, sid: sid, groupId: gid, ts: ts, sig: sig });
+        sendPresenceHello(p, false);
+      });
+      if (livePeers.length === 0) {
+        addSys("Queued " + file.name + " (" + formatBytes(file.size) + ") — will auto-stream PQC P2P as soon as a member comes online.");
+        return;
+      }
+      addSys("Streaming " + file.name + " (" + formatBytes(file.size) + ") PQC-encrypted to " + livePeers.length + " online member(s)...");
+      for (const p of livePeers) {
+        const ok = await streamLargeFileToPeer(p, file, sid, gid, ts, sig);
+        if (!ok) {
+          if (!pendingStreams[p]) pendingStreams[p] = [];
+          pendingStreams[p].push({ file: file, sid: sid, groupId: gid, ts: ts, sig: sig });
+        }
+      }
+      const evObj = { id: sid, author: identity.handle, kind: "text", text: "Streamed " + file.name + " (" + formatBytes(file.size) + ") · PQC P2P", ts: ts, sig: sig };
+      g.events.push(evObj);
+      persistAll();
+      if (activeMode === "group" && activeId === gid) appendGroupBubble(evObj);
+    } else if (activeMode === "direct") {
+      const targetPeer = activeId;
+      if (!isPeerLive(targetPeer)) {
+        if (!pendingStreams[targetPeer]) pendingStreams[targetPeer] = [];
+        pendingStreams[targetPeer].push({ file: file, sid: sid, groupId: "", ts: ts, sig: "" });
+        addSys("Queued " + file.name + " (" + formatBytes(file.size) + ") — will auto-stream PQC P2P as soon as " + targetPeer + " connects.");
+        sendPresenceHello(targetPeer, false);
+        return;
+      }
+      addSys("Streaming " + file.name + " (" + formatBytes(file.size) + ") PQC-encrypted over P2P...");
+      const ok = await streamLargeFileToPeer(targetPeer, file, sid, "", ts, "");
+      if (ok) {
+        const t = ensureDirectThread(targetPeer);
+        const m = { id: sid, side: "me", kind: "text", text: "Streamed " + file.name + " (" + formatBytes(file.size) + ") · PQC P2P", ts: Date.now(), status: "sent" };
+        t.messages.push(m);
+        t.lastTs = m.ts;
+        t.lastPreview = file.name + " (" + formatBytes(file.size) + ")";
+        persistAll();
+        if (activeMode === "direct" && activeId === targetPeer) appendDirectBubble(m);
+      } else {
+        addSys("Stream interrupted — peer disconnected.", true);
+      }
+    }
+    return;
+  }
+
+  // <= 12 MB: inline preview + encrypted vault
+  const reader = new FileReader();
+  reader.onload = () => sendPickedMedia(file.name, file.type || "application/octet-stream", file.size, reader.result);
+  reader.readAsDataURL(file);
+}
+
+async function sendPickedMedia(name, mime, size, dataUrl) {
+  if (!activeId || !dataUrl) return;
+  if (activeMode === "group") {
+    const gid = activeId;
+    const g = ensureGroupFields(groupsDb[gid]);
+    if (!g) return;
+    if (isGroupBanned(g, identity.handle)) {
+      showToast("You are banned from this group");
+      return;
+    }
+    const fid = "gf_" + Date.now() + "_" + Math.random().toString(16).slice(2, 6);
+    const ts = Date.now();
+    const canonical = "F|" + fid + "|" + gid + "|" + identity.handle + "|" + ts + "|" + name + "|" + size;
+    const sig = window.PqcBridge.signPayload(canonical);
+    const mRef = storeMediaInVault(fid, dataUrl);
+    const evObj = {
+      id: fid, author: identity.handle, kind: "file",
+      name: name, mime: mime || "application/octet-stream",
+      size: size, dataUrl: dataUrl, mediaRef: mRef, ts: ts, sig: sig
+    };
+    const storable = {
+      id: fid, author: identity.handle, kind: "file",
+      name: name, mime: mime || "application/octet-stream",
+      size: size, mediaRef: mRef, ts: ts, sig: sig
+    };
+    g.events.push(storable);
+    persistAll();
+    if (activeMode === "group" && activeId === gid) appendGroupBubble(evObj);
+
+    promptBgIfLargeFile(size, name);
+    const peers = Object.keys(g.members).filter(p => p !== identity.handle && !isGroupBanned(g, p));
+    for (const p of peers) {
+      if (isPeerLive(p)) {
+        const ok = await transmitGroupFileToPeer(p, gid, evObj);
+        if (!ok) {
+          if (!pendingGroupFiles[p]) pendingGroupFiles[p] = [];
+          pendingGroupFiles[p].push({ gid: gid, evObj: evObj });
+          sendPresenceHello(p, false);
+        }
+      } else {
+        if (!pendingGroupFiles[p]) pendingGroupFiles[p] = [];
+        pendingGroupFiles[p].push({ gid: gid, evObj: evObj });
+        sendPresenceHello(p, false);
+        if (settings.offlineRelay !== false && size <= 2 * 1024 * 1024) {
+          sendSilentWakePing(p, { kind: "group_file", groupId: gid, ev: evObj });
+        }
+      }
+    }
+    return;
+  }
+
+  if (activeMode !== "direct") return;
+  promptBgIfLargeFile(size, name);
+  const targetPeer = activeId;
+  const item = {
+    fileId: "f_" + Date.now() + "_" + Math.random().toString(16).slice(2, 6),
+    name: name,
+    mime: mime || "application/octet-stream",
+    size: size,
+    dataUrl: dataUrl
+  };
+  if (isPeerLive(targetPeer)) {
+    const ok = await transmitFileItem(targetPeer, item);
+    if (!ok) {
+      if (!pendingFiles[targetPeer]) pendingFiles[targetPeer] = [];
+      pendingFiles[targetPeer].push(item);
+      addSys("Reconnecting to finish sending " + item.name + "...");
+      sendPresenceHello(targetPeer, false);
+    }
+  } else {
+    if (!pendingFiles[targetPeer]) pendingFiles[targetPeer] = [];
+    pendingFiles[targetPeer].push(item);
+    addSys("Queued " + item.name + " — will auto-send as soon as peer connects.");
+    sendPresenceHello(targetPeer, false);
+    sendSilentWakePing(targetPeer);
+  }
+}
+
+init();
+</script>
+</body>
+</html>
