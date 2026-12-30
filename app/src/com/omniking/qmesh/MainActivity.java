@@ -22,10 +22,12 @@ import android.webkit.WebViewClient;
 public class MainActivity extends Activity {
     private static final int FILE_CHOOSER_REQ = 4091;
     private static final int NOTIF_PERM_REQ = 4092;
+    private static final int AUDIO_PERM_REQ = 4093;
 
     private static volatile MainActivity activeInstance = null;
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
+    private PermissionRequest pendingPermissionRequest;
     private volatile boolean inForeground = true;
 
     public boolean isInForeground() { return inForeground; }
@@ -39,6 +41,13 @@ public class MainActivity extends Activity {
         MainActivity inst = activeInstance;
         if (inst != null && inst.webView != null) {
             inst.runOnUiThread(() -> inst.webView.evaluateJavascript("window.onVaultUpdated && window.onVaultUpdated()", null));
+        }
+    }
+
+    public static void triggerBgSyncTick() {
+        MainActivity inst = activeInstance;
+        if (inst != null && inst.webView != null) {
+            inst.runOnUiThread(() -> inst.webView.evaluateJavascript("window.autoSyncTick && window.autoSyncTick()", null));
         }
     }
 
@@ -63,6 +72,7 @@ public class MainActivity extends Activity {
         activeInstance = this;
         QMeshWakeJob.schedule(this);
         QMeshBgService.startIfEnabled(getApplicationContext());
+        QMeshFcmService.ensureRegisteredAsync(getApplicationContext());
 
         VaultManager vault = new VaultManager(this);
         PqcBridge bridge = new PqcBridge(this, vault);
@@ -82,20 +92,62 @@ public class MainActivity extends Activity {
         ws.setJavaScriptEnabled(true);
         ws.setDomStorageEnabled(false);
         ws.setDatabaseEnabled(false);
-        ws.setAllowFileAccess(true);
+        ws.setGeolocationEnabled(false);
+        ws.setAllowContentAccess(false);
+        ws.setAllowFileAccess(false);
         ws.setAllowFileAccessFromFileURLs(false);
         ws.setAllowUniversalAccessFromFileURLs(false);
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         ws.setMediaPlaybackRequiresUserGesture(false);
 
-        webView.setWebViewClient(new WebViewClient());
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) {
+                Uri url = request != null ? request.getUrl() : null;
+                if (url == null) return true;
+                String s = url.toString();
+                if (s.startsWith("file:///android_asset/")) {
+                    return false;
+                }
+                // Never load external pages inside the privileged PqcBridge WebView
+                return true;
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                return url == null || !url.startsWith("file:///android_asset/");
+            }
+        });
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onPermissionRequest(final PermissionRequest request) {
                 runOnUiThread(() -> {
-                    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                        requestPermissions(new String[]{ Manifest.permission.RECORD_AUDIO }, 4093);
+                    Uri origin = request.getOrigin();
+                    String originStr = origin != null ? origin.toString() : "";
+                    boolean isLocalAsset = originStr.startsWith("file://");
+                    if (!isLocalAsset) {
+                        request.deny();
+                        return;
                     }
-                    request.grant(request.getResources());
+                    java.util.List<String> allowed = new java.util.ArrayList<>();
+                    for (String res : request.getResources()) {
+                        if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)) {
+                            allowed.add(res);
+                        }
+                    }
+                    if (allowed.isEmpty()) {
+                        request.deny();
+                        return;
+                    }
+                    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        request.grant(allowed.toArray(new String[0]));
+                    } else {
+                        if (pendingPermissionRequest != null) {
+                            pendingPermissionRequest.deny();
+                        }
+                        pendingPermissionRequest = request;
+                        requestPermissions(new String[]{ Manifest.permission.RECORD_AUDIO }, AUDIO_PERM_REQ);
+                    }
                 });
             }
 
@@ -152,13 +204,21 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         inForeground = true;
+        QMeshFcmService.ensureRegisteredAsync(getApplicationContext());
         if (webView != null) {
             webView.evaluateJavascript("window.onAppResume && window.onAppResume()", null);
         }
     }
 
     @Override
-    protected void onPause() { super.onPause(); inForeground = false; }
+    protected void onPause() {
+        super.onPause();
+        inForeground = false;
+        if (webView != null && (QMeshBgService.isEnabledInSettings(getApplicationContext()) || PqcBridge.isTransferActive())) {
+            webView.onResume();
+            webView.resumeTimers();
+        }
+    }
 
     public void applyScreenshotPolicy(final boolean allowScreenshots) {
         runOnUiThread(() -> {
@@ -184,6 +244,34 @@ public class MainActivity extends Activity {
             finishAndRemoveTask();
             System.exit(0);
         });
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == AUDIO_PERM_REQ && pendingPermissionRequest != null) {
+            PermissionRequest req = pendingPermissionRequest;
+            pendingPermissionRequest = null;
+            boolean granted = grantResults != null && grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            if (granted) {
+                req.grant(new String[]{ PermissionRequest.RESOURCE_AUDIO_CAPTURE });
+            } else {
+                req.deny();
+            }
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (pendingPermissionRequest != null) {
+            pendingPermissionRequest.deny();
+            pendingPermissionRequest = null;
+        }
+        if (activeInstance == this) {
+            activeInstance = null;
+        }
+        super.onDestroy();
     }
 
     @Override

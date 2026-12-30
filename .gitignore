@@ -1,6 +1,12 @@
 *.jks
 *.keystore
+*.apk
+*.idsig
 build/
+.build_apk/
 libs/
 .gradle/
 local.properties
+node_modules/
+.firebaserc
+app/google-services.json

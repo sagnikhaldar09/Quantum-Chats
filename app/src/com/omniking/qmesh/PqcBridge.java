@@ -61,6 +61,11 @@ public class PqcBridge {
     private static final String PINS_FILE = "pins.enc";
     private static final String PEER_KEYS_FILE = "peer_keys.enc";
     private static final String WAKE_FILE = "wake_topic.enc";
+    private static final String PROCESSED_DROPS_FILE = "processed_drops.enc";
+    public static final String DEFAULT_RELAY_URL = "https://ntfy.sh";
+    public static final String DEFAULT_WAKE_PUSH_URL = "https://qmesh-wake-relay-134690331487.asia-south1.run.app";
+    private static final int MAX_PROCESSED_DROPS = 500;
+    private static final int MAX_SKIPPED_KEYS = 32;
 
     private static final BouncyCastleProvider BC = new BouncyCastleProvider();
     private static final SecureRandom RNG = new SecureRandom();
@@ -81,6 +86,7 @@ public class PqcBridge {
         byte[] recvChain;
         long sendSeq = 0;
         long recvSeq = 0;
+        final Map<Long, byte[]> skippedKeys = new java.util.HashMap<>();
         KeyPair pendingDhKeyPair;
         String safetyNumber;
     }
@@ -92,6 +98,16 @@ public class PqcBridge {
     }
     private final Map<String, StreamSink> openStreams = new ConcurrentHashMap<>();
     private static final Set<String> processedDrops = ConcurrentHashMap.newKeySet();
+    private static volatile boolean dropsLoaded = false;
+    private static volatile boolean transferActive = false;
+
+    public static boolean isTransferActive() { return transferActive; }
+
+    @JavascriptInterface
+    public void setTransferActive(boolean active) {
+        transferActive = active;
+        QMeshBgService.updateTransferWakeLock(activity.getApplicationContext(), active);
+    }
 
     public PqcBridge(MainActivity activity, VaultManager vault) {
         this.activity = activity;
@@ -175,11 +191,12 @@ public class PqcBridge {
     public synchronized void cachePeerBundle(String peerHandle, String kemPub, String xPub, String edPub) {
         try {
             if (peerHandle == null || kemPub == null || xPub == null || kemPub.isEmpty() || xPub.isEmpty()) return;
+            String key = peerHandle.toLowerCase();
             JSONObject b = new JSONObject();
             b.put("kemPub", kemPub);
             b.put("xPub", xPub);
             if (edPub != null && !edPub.isEmpty()) b.put("edPub", edPub);
-            peerBundles.put(peerHandle.toLowerCase(), b);
+            peerBundles.put(key, b);
             vault.writeString(PEER_KEYS_FILE, peerBundles.toString());
         } catch (Exception ignored) {
         }
@@ -194,7 +211,7 @@ public class PqcBridge {
 
     /**
      * Seals an offline P2P message using ML-KEM-768 + Ephemeral X25519 + Ed25519 + AES-256-GCM
-     * so the receiver's native background service can decrypt it even when closed from Recents.
+     * so the receiver's native background receiver can decrypt it even when closed from Recents.
      */
     @JavascriptInterface
     public String sealOfflinePacket(String peerHandle, String plaintextJson) {
@@ -204,6 +221,7 @@ public class PqcBridge {
             String peerKemPubB64 = b.optString("kemPub", "");
             String peerXPubB64 = b.optString("xPub", "");
             if (peerKemPubB64.isEmpty() || peerXPubB64.isEmpty()) return "";
+            String payloadToEncrypt = plaintextJson;
 
             // 1. ML-KEM-768 Encapsulation
             KeyFactory kemKf = KeyFactory.getInstance("ML-KEM", BC);
@@ -233,7 +251,7 @@ public class PqcBridge {
             RNG.nextBytes(iv);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, iv));
-            byte[] ct = cipher.doFinal(plaintextJson.getBytes(StandardCharsets.UTF_8));
+            byte[] ct = cipher.doFinal(payloadToEncrypt.getBytes(StandardCharsets.UTF_8));
             Arrays.fill(key, (byte) 0);
 
             // 4. Sign envelope with Ed25519
@@ -267,12 +285,48 @@ public class PqcBridge {
      * Native Java HTTP POST to built-in public ntfy.sh relay (bypasses WebView CORS).
      * Only ever transmits PQC-sealed ciphertext (ML-KEM-768 + Ephemeral X25519 + Ed25519 + AES-256-GCM).
      */
+    public static HttpURLConnection openRelayConnection(Context ctx, String urlStr) throws Exception {
+        URL url = new URL(urlStr);
+        if (ctx != null) {
+            try {
+                VaultManager vm = new VaultManager(ctx);
+                String raw = vm.readString(SETTINGS_FILE);
+                if (raw != null) {
+                    JSONObject s = new JSONObject(raw);
+                    if (s.optBoolean("proxyEnabled", false)) {
+                        String hp = s.optString("socksProxy", "127.0.0.1:9050").trim();
+                        if (hp.isEmpty()) hp = "127.0.0.1:9050";
+                        int colon = hp.lastIndexOf(':');
+                        String host = (colon > 0) ? hp.substring(0, colon).trim() : hp;
+                        int port = 9050;
+                        if (colon > 0 && colon < hp.length() - 1) {
+                            port = Integer.parseInt(hp.substring(colon + 1).trim());
+                        }
+                        if (!host.isEmpty() && port > 0 && port <= 65535) {
+                            java.net.Proxy proxy = new java.net.Proxy(
+                                    java.net.Proxy.Type.SOCKS,
+                                    java.net.InetSocketAddress.createUnresolved(host, port)
+                            );
+                            return (HttpURLConnection) url.openConnection(proxy);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+                // Fall back to direct connection only if proxy settings cannot be parsed
+            }
+        }
+        return (HttpURLConnection) url.openConnection();
+    }
+
     public static String downloadTextStatic(String urlStr) {
+        return downloadTextStatic(null, urlStr);
+    }
+
+    public static String downloadTextStatic(Context ctx, String urlStr) {
         try {
-            URL url = new URL(urlStr);
-            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(20000);
+            HttpURLConnection conn = openRelayConnection(ctx, urlStr);
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(25000);
             if (conn.getResponseCode() == 200) {
                 StringBuilder sb = new StringBuilder();
                 try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
@@ -289,6 +343,83 @@ public class PqcBridge {
         return null;
     }
 
+    public static String getRelayBaseUrl(Context ctx) {
+        try {
+            VaultManager vm = new VaultManager(ctx);
+            String raw = vm.readString(SETTINGS_FILE);
+            if (raw != null) {
+                JSONObject s = new JSONObject(raw);
+                String u = s.optString("relayUrl", DEFAULT_RELAY_URL).trim();
+                while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+                if (u.startsWith("https://")) return u;
+            }
+        } catch (Exception ignored) {
+        }
+        return DEFAULT_RELAY_URL;
+    }
+
+    public static String getWakePushUrl(Context ctx) {
+        try {
+            VaultManager vm = new VaultManager(ctx);
+            String raw = vm.readString(SETTINGS_FILE);
+            if (raw != null) {
+                JSONObject s = new JSONObject(raw);
+                String u = s.optString("wakePushUrl", DEFAULT_WAKE_PUSH_URL).trim();
+                while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+                if (u.startsWith("https://")) return u;
+            }
+        } catch (Exception ignored) {
+        }
+        return DEFAULT_WAKE_PUSH_URL;
+    }
+
+    private static synchronized void loadProcessedDropsIfNeeded(VaultManager vm) {
+        if (dropsLoaded) return;
+        dropsLoaded = true;
+        try {
+            String raw = vm.readString(PROCESSED_DROPS_FILE);
+            if (raw != null) {
+                JSONArray arr = new JSONArray(raw);
+                for (int i = 0; i < arr.length(); i++) {
+                    String id = arr.optString(i, "");
+                    if (!id.isEmpty()) processedDrops.add(id);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    public static synchronized boolean isDropProcessed(Context ctx, String dropId) {
+        if (dropId == null || dropId.isEmpty()) return false;
+        loadProcessedDropsIfNeeded(new VaultManager(ctx));
+        return processedDrops.contains(dropId);
+    }
+
+    public static synchronized void markDropProcessed(Context ctx, String dropId) {
+        if (dropId == null || dropId.isEmpty()) return;
+        try {
+            VaultManager vm = new VaultManager(ctx);
+            loadProcessedDropsIfNeeded(vm);
+            if (!processedDrops.add(dropId)) return;
+            JSONArray arr = new JSONArray();
+            int start = Math.max(0, processedDrops.size() - MAX_PROCESSED_DROPS);
+            int idx = 0;
+            for (String id : processedDrops) {
+                if (idx >= start) arr.put(id);
+                idx++;
+            }
+            if (processedDrops.size() > MAX_PROCESSED_DROPS) {
+                processedDrops.clear();
+                for (int i = 0; i < arr.length(); i++) {
+                    String id = arr.optString(i, "");
+                    if (!id.isEmpty()) processedDrops.add(id);
+                }
+            }
+            vm.writeString(PROCESSED_DROPS_FILE, arr.toString());
+        } catch (Exception ignored) {
+        }
+    }
+
     @JavascriptInterface
     public void postSealedDropNative(final String peerHandle, final String plaintextJson) {
         if (!loadSettingsObj().optBoolean("offlineRelay", true)) return;
@@ -297,13 +428,14 @@ public class PqcBridge {
                 String sealed = sealOfflinePacket(peerHandle, plaintextJson);
                 if (sealed == null || !sealed.startsWith("QM45:")) return;
                 String topic = wakeTopicFor(peerHandle);
-                URL url = new URL("https://ntfy.sh/" + topic);
-                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                Context appCtx = activity.getApplicationContext();
+                String baseUrl = getRelayBaseUrl(appCtx);
+                HttpURLConnection conn = openRelayConnection(appCtx, baseUrl + "/" + topic);
                 byte[] bytes = sealed.getBytes(StandardCharsets.UTF_8);
                 boolean isLarge = bytes.length > 3800;
                 conn.setRequestMethod(isLarge ? "PUT" : "POST");
                 conn.setDoOutput(true);
-                conn.setConnectTimeout(10000);
+                conn.setConnectTimeout(15000);
                 conn.setReadTimeout(25000);
                 conn.setRequestProperty("Content-Type", isLarge ? "application/octet-stream" : "text/plain; charset=utf-8");
                 conn.setRequestProperty("Cache", "yes");
@@ -314,16 +446,19 @@ public class PqcBridge {
                     os.write(bytes);
                     os.flush();
                 }
-                conn.getResponseCode();
+                int code = conn.getResponseCode();
                 conn.disconnect();
+                if (code >= 200 && code < 300) {
+                    QMeshFcmService.sendBlindWakePing(appCtx, topic);
+                }
             } catch (Exception ignored) {
             }
         }, "QMeshDropPost").start();
     }
 
     /**
-     * Native Java HTTP GET poll of built-in public ntfy.sh relay (12h cache).
-     * Deduplicates via processedDrops so cached messages are only decapsulated once.
+     * Native Java HTTP GET poll of configured HTTPS ntfy-compatible relay (12h cache).
+     * Deduplicates persistently via processed_drops.enc so cached messages are only processed once.
      */
     @JavascriptInterface
     public void pollSealedInboxNative() {
@@ -332,10 +467,11 @@ public class PqcBridge {
             try {
                 String topic = vault.readString(WAKE_FILE);
                 if (topic == null || topic.trim().isEmpty()) return;
-                URL url = new URL("https://ntfy.sh/" + topic.trim() + "/json?poll=1&since=12h");
-                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                conn.setConnectTimeout(8000);
-                conn.setReadTimeout(8000);
+                Context appCtx = activity.getApplicationContext();
+                String baseUrl = getRelayBaseUrl(appCtx);
+                HttpURLConnection conn = openRelayConnection(appCtx, baseUrl + "/" + topic.trim() + "/json?poll=1&since=12h");
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(15000);
                 if (conn.getResponseCode() == 200) {
                     try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()))) {
                         String line;
@@ -344,19 +480,19 @@ public class PqcBridge {
                             try {
                                 JSONObject ev = new JSONObject(line);
                                 String ntfyId = ev.optString("id", "");
-                                if (!ntfyId.isEmpty() && processedDrops.contains(ntfyId)) continue;
+                                if (!ntfyId.isEmpty() && isDropProcessed(appCtx, ntfyId)) continue;
                                 String msg = ev.optString("message", "").trim();
                                 if (msg.startsWith("QM45:")) {
-                                    handleNativeSealedDrop(activity.getApplicationContext(), msg.substring(5));
-                                    if (!ntfyId.isEmpty()) processedDrops.add(ntfyId);
+                                    boolean ok = handleNativeSealedDrop(appCtx, msg.substring(5));
+                                    if (ok && !ntfyId.isEmpty()) markDropProcessed(appCtx, ntfyId);
                                 } else if (ev.has("attachment")) {
                                     JSONObject att = ev.optJSONObject("attachment");
                                     String attUrl = (att != null) ? att.optString("url", "") : "";
-                                    if (!attUrl.isEmpty()) {
-                                        String rawBlob = downloadTextStatic(attUrl);
+                                    if (attUrl.startsWith("https://")) {
+                                        String rawBlob = downloadTextStatic(appCtx, attUrl);
                                         if (rawBlob != null && rawBlob.startsWith("QM45:")) {
-                                            handleNativeSealedDrop(activity.getApplicationContext(), rawBlob.substring(5));
-                                            if (!ntfyId.isEmpty()) processedDrops.add(ntfyId);
+                                            boolean ok = handleNativeSealedDrop(appCtx, rawBlob.substring(5));
+                                            if (ok && !ntfyId.isEmpty()) markDropProcessed(appCtx, ntfyId);
                                         }
                                     }
                                 }
@@ -479,6 +615,10 @@ public class PqcBridge {
             JSONObject body = new JSONObject(bodyStr);
             String sender = body.getString("from").toLowerCase();
             String bodyEdPub = body.optString("edPub", "");
+            long envTs = body.optLong("ts", 0);
+            if (envTs <= 0 || Math.abs(System.currentTimeMillis() - envTs) > 24L * 60L * 60L * 1000L) {
+                return false; // Reject missing or stale (>24h) sealed envelopes
+            }
 
             // 1. Verify Ed25519 signature: strict pin for all known peers; allow unpinned ONLY for joinCode-verified group_join
             String pinnedEdPub = pins.optString(sender, "");
@@ -561,7 +701,10 @@ public class PqcBridge {
                 if (banned != null && banned.has(jHandle)) return false; // Banned user cannot rejoin!
 
                 String expectedCode = g.optString("joinCode", "");
-                if (!expectedCode.isEmpty() && !expectedCode.equals(joinCode)) return false;
+                if (expectedCode.isEmpty() || joinCode.isEmpty()) return false;
+                if (!MessageDigest.isEqual(
+                        expectedCode.getBytes(StandardCharsets.UTF_8),
+                        joinCode.getBytes(StandardCharsets.UTF_8))) return false;
 
                 String canonical = "JOIN|" + gid + "|" + jHandle + "|" + jTs;
                 if (!verifyEdSigStatic(jEdPub, canonical, jSig)) return false;
@@ -870,7 +1013,10 @@ public class PqcBridge {
             String fp = String.format("%02x%02x", hash[0], hash[1]);
             String handle = username.isEmpty() ? "" : (username + "#" + fp);
 
-            if (!handle.isEmpty()) vault.writeString(WAKE_FILE, wakeTopicFor(handle));
+            if (!handle.isEmpty()) {
+                vault.writeString(WAKE_FILE, wakeTopicFor(handle));
+                QMeshFcmService.ensureRegisteredAsync(activity.getApplicationContext());
+            }
             String invite = handle.isEmpty() ? "" : ("qmesh://" + handle + "/" + b64e(edPubBytes));
 
             JSONObject obj = new JSONObject();
@@ -1003,12 +1149,13 @@ public class PqcBridge {
             if (!verifyRawSig(peerEdPubB64, data, sigB64)) {
                 return "{\"ok\":false,\"reason\":\"INVALID_SIGNATURE\"}";
             }
-            String existingPin = pinnedKeys.optString(peerHandle, "");
+            String peerKey = peerHandle != null ? peerHandle.toLowerCase() : "";
+            String existingPin = pinnedKeys.optString(peerKey, "");
             if (!existingPin.isEmpty() && !existingPin.equals(peerEdPubB64)) {
                 return "{\"ok\":false,\"reason\":\"MITM_KEY_CHANGED\"}";
             }
-            if (existingPin.isEmpty()) {
-                pinnedKeys.put(peerHandle, peerEdPubB64);
+            if (existingPin.isEmpty() && !peerKey.isEmpty()) {
+                pinnedKeys.put(peerKey, peerEdPubB64);
                 savePins();
             }
             String safetyNum = computeSafetyNumber(b64e(ed25519KeyPair.getPublic().getEncoded()), peerEdPubB64);
@@ -1023,7 +1170,8 @@ public class PqcBridge {
 
     @JavascriptInterface
     public void resetPeerPin(String peerHandle) {
-        pinnedKeys.remove(peerHandle);
+        if (peerHandle == null) return;
+        pinnedKeys.remove(peerHandle.toLowerCase());
         savePins();
     }
 
@@ -1031,7 +1179,7 @@ public class PqcBridge {
     public String getSafetyNumber(String peerHandle) {
         RatchetSession s = sessions.get(peerHandle);
         if (s != null && s.safetyNumber != null) return s.safetyNumber;
-        String pin = pinnedKeys.optString(peerHandle, "");
+        String pin = peerHandle != null ? pinnedKeys.optString(peerHandle.toLowerCase(), "") : "";
         if (pin.isEmpty()) return "Not verified yet";
         try {
             return computeSafetyNumber(b64e(ed25519KeyPair.getPublic().getEncoded()), pin);
@@ -1402,19 +1550,72 @@ public class PqcBridge {
             RatchetSession rs = sessions.get(peerId);
             if (rs == null) return "{\"ok\":false,\"error\":\"No PQC session\"}";
             synchronized (rs) {
-                if (seq != rs.recvSeq) return "{\"ok\":false,\"error\":\"REPLAY_OR_OUT_OF_ORDER\"}";
-                byte[] msgKey = hmacSha256(rs.recvChain, "MSG:" + seq);
-                byte[] nextChain = hmacSha256(rs.recvChain, "NEXT:" + seq);
+                byte[] msgKey;
+                boolean usedSkipped = false;
+                if (rs.skippedKeys.containsKey(seq)) {
+                    msgKey = rs.skippedKeys.remove(seq);
+                    usedSkipped = true;
+                } else {
+                    if (seq < rs.recvSeq || seq - rs.recvSeq > MAX_SKIPPED_KEYS) {
+                        return "{\"ok\":false,\"error\":\"REPLAY_OR_OUT_OF_ORDER\"}";
+                    }
+                    // Advance chain temporarily; only commit state after AES-GCM authentication succeeds
+                    byte[] tempChain = Arrays.copyOf(rs.recvChain, rs.recvChain.length);
+                    long tempSeq = rs.recvSeq;
+                    java.util.List<java.util.Map.Entry<Long, byte[]>> pendingSkipped = new ArrayList<>();
+                    while (tempSeq < seq) {
+                        byte[] sk = hmacSha256(tempChain, "MSG:" + tempSeq);
+                        byte[] nextC = hmacSha256(tempChain, "NEXT:" + tempSeq);
+                        Arrays.fill(tempChain, (byte) 0);
+                        tempChain = nextC;
+                        pendingSkipped.add(new java.util.AbstractMap.SimpleEntry<>(tempSeq, sk));
+                        tempSeq++;
+                    }
+                    msgKey = hmacSha256(tempChain, "MSG:" + seq);
+                    byte[] nextChain = hmacSha256(tempChain, "NEXT:" + seq);
+                    Arrays.fill(tempChain, (byte) 0);
 
+                    Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+                    cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(msgKey, "AES"), new GCMParameterSpec(128, b64d(ivB64)));
+                    cipher.updateAAD(("QMESH-V35:" + seq).getBytes(StandardCharsets.UTF_8));
+                    byte[] pt;
+                    try {
+                        pt = cipher.doFinal(b64d(ctB64));
+                    } catch (Exception authEx) {
+                        Arrays.fill(msgKey, (byte) 0);
+                        Arrays.fill(nextChain, (byte) 0);
+                        for (java.util.Map.Entry<Long, byte[]> e : pendingSkipped) Arrays.fill(e.getValue(), (byte) 0);
+                        return "{\"ok\":false,\"error\":\"DECRYPT_OR_AUTH_FAILED\"}";
+                    }
+                    Arrays.fill(msgKey, (byte) 0);
+
+                    // Commit skipped keys and new chain state only after GCM tag verified
+                    for (java.util.Map.Entry<Long, byte[]> e : pendingSkipped) {
+                        if (rs.skippedKeys.size() >= MAX_SKIPPED_KEYS) {
+                            java.util.Iterator<Map.Entry<Long, byte[]>> it = rs.skippedKeys.entrySet().iterator();
+                            if (it.hasNext()) {
+                                Arrays.fill(it.next().getValue(), (byte) 0);
+                                it.remove();
+                            }
+                        }
+                        rs.skippedKeys.put(e.getKey(), e.getValue());
+                    }
+                    Arrays.fill(rs.recvChain, (byte) 0);
+                    rs.recvChain = nextChain;
+                    rs.recvSeq = seq + 1;
+
+                    JSONObject out = new JSONObject();
+                    out.put("ok", true);
+                    out.put("text", new String(pt, StandardCharsets.UTF_8));
+                    return out.toString();
+                }
+
+                // Decrypting with a previously skipped key
                 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
                 cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(msgKey, "AES"), new GCMParameterSpec(128, b64d(ivB64)));
                 cipher.updateAAD(("QMESH-V35:" + seq).getBytes(StandardCharsets.UTF_8));
                 byte[] pt = cipher.doFinal(b64d(ctB64));
                 Arrays.fill(msgKey, (byte) 0);
-
-                Arrays.fill(rs.recvChain, (byte) 0);
-                rs.recvChain = nextChain;
-                rs.recvSeq++;
 
                 JSONObject out = new JSONObject();
                 out.put("ok", true);
@@ -1501,12 +1702,18 @@ public class PqcBridge {
             if (!s.has("offlineRelay")) s.put("offlineRelay", true);
             if (!s.has("theme")) s.put("theme", "dark");
             if (!s.has("brokerUrl")) s.put("brokerUrl", "wss://broker.emqx.io:8084/mqtt");
+            if (!s.has("relayUrl")) s.put("relayUrl", DEFAULT_RELAY_URL);
+            if (!s.has("pushWake")) s.put("pushWake", true);
+            if (!s.has("wakePushUrl")) s.put("wakePushUrl", DEFAULT_WAKE_PUSH_URL);
+            if (!s.has("proxyEnabled")) s.put("proxyEnabled", false);
+            if (!s.has("socksProxy")) s.put("socksProxy", "127.0.0.1:9050");
+            if (!s.has("forceRelay")) s.put("forceRelay", false);
             if (!s.has("turnUrl")) s.put("turnUrl", "");
             if (!s.has("turnUser")) s.put("turnUser", "");
             if (!s.has("turnPass")) s.put("turnPass", "");
             return s.toString();
         } catch (Exception e) {
-            return "{\"allowScreenshots\":false,\"theme\":\"dark\",\"brokerUrl\":\"wss://broker.emqx.io:8084/mqtt\"}";
+            return "{\"allowScreenshots\":false,\"bgService\":false,\"theme\":\"dark\",\"brokerUrl\":\"wss://broker.emqx.io:8084/mqtt\",\"relayUrl\":\"" + DEFAULT_RELAY_URL + "\",\"pushWake\":true,\"wakePushUrl\":\"" + DEFAULT_WAKE_PUSH_URL + "\"}";
         }
     }
 
@@ -1514,22 +1721,53 @@ public class PqcBridge {
     public void saveSettings(String jsonStr) {
         try {
             JSONObject s = new JSONObject(jsonStr);
+            String relay = s.optString("relayUrl", DEFAULT_RELAY_URL).trim();
+            while (relay.endsWith("/")) relay = relay.substring(0, relay.length() - 1);
+            if (!relay.isEmpty() && !relay.startsWith("https://")) {
+                relay = DEFAULT_RELAY_URL;
+            }
+            s.put("relayUrl", relay.isEmpty() ? DEFAULT_RELAY_URL : relay);
+
+            String wpu = s.optString("wakePushUrl", DEFAULT_WAKE_PUSH_URL).trim();
+            while (wpu.endsWith("/")) wpu = wpu.substring(0, wpu.length() - 1);
+            if (!wpu.isEmpty() && !wpu.startsWith("https://")) {
+                wpu = DEFAULT_WAKE_PUSH_URL;
+            }
+            s.put("wakePushUrl", wpu.isEmpty() ? DEFAULT_WAKE_PUSH_URL : wpu);
+
             vault.writeString(SETTINGS_FILE, s.toString());
             activity.applyScreenshotPolicy(s.optBoolean("allowScreenshots", false));
             activity.applySystemBars("light".equals(s.optString("theme", "dark")));
-            if (s.optBoolean("bgService", false) && s.optBoolean("offlineRelay", true)) QMeshBgService.startIfEnabled(activity.getApplicationContext());
-            else QMeshBgService.stopServiceSafe(activity.getApplicationContext());
+            if (s.optBoolean("bgService", false)) {
+                QMeshBgService.startIfEnabled(activity.getApplicationContext());
+            } else {
+                QMeshBgService.stopServiceSafe(activity.getApplicationContext());
+            }
+            if (s.optBoolean("pushWake", true) && s.optBoolean("offlineRelay", true)) {
+                QMeshFcmService.ensureRegisteredAsync(activity.getApplicationContext());
+            } else {
+                QMeshFcmService.unregisterAsync(activity.getApplicationContext(), vault.readString(WAKE_FILE));
+            }
         } catch (Exception ignored) {
         }
     }
 
     @JavascriptInterface
     public void panicWipeAndExit() {
+        QMeshFcmService.unregisterAsync(activity.getApplicationContext(), vault.readString(WAKE_FILE));
         for (RatchetSession rs : sessions.values()) {
-            if (rs.sendChain != null) Arrays.fill(rs.sendChain, (byte) 0);
-            if (rs.recvChain != null) Arrays.fill(rs.recvChain, (byte) 0);
+            synchronized (rs) {
+                if (rs.sendChain != null) Arrays.fill(rs.sendChain, (byte) 0);
+                if (rs.recvChain != null) Arrays.fill(rs.recvChain, (byte) 0);
+                for (byte[] sk : rs.skippedKeys.values()) {
+                    if (sk != null) Arrays.fill(sk, (byte) 0);
+                }
+                rs.skippedKeys.clear();
+            }
         }
         sessions.clear();
+        processedDrops.clear();
+        dropsLoaded = false;
         vault.panicWipe();
         activity.wipeWebViewAndExit();
     }

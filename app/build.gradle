@@ -1,0 +1,74 @@
+plugins {
+    id("com.android.application")
+    id("com.google.gms.google-services")
+}
+
+android {
+    namespace = "com.omniking.qmesh"
+    compileSdk = 34
+
+    defaultConfig {
+        applicationId = "com.omniking.qmesh"
+        minSdk = 26
+        targetSdk = 34
+        versionCode = 30
+        versionName = "6.9"
+    }
+
+    sourceSets {
+        main {
+            manifest.srcFile("AndroidManifest.xml")
+            java.srcDirs = ["src"]
+            res.srcDirs = ["res"]
+            assets.srcDirs = ["assets"]
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_11
+        targetCompatibility = JavaVersion.VERSION_11
+    }
+
+    signingConfigs {
+        release {
+            def ksFile = file("${System.getProperty('user.home')}/.android/qmesh-release.keystore")
+            if (ksFile.exists()) {
+                storeFile ksFile
+                storePassword System.getenv("QMESH_KEYSTORE_PASS") ?: "qmeshpass"
+                keyAlias System.getenv("QMESH_KEY_ALIAS") ?: "qmesh"
+                keyPassword System.getenv("QMESH_KEY_PASS") ?: "qmeshpass"
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (signingConfigs.release.storeFile != null) {
+                signingConfig signingConfigs.release
+            }
+        }
+        debug {
+            if (signingConfigs.release.storeFile != null) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    packaging {
+        resources {
+            excludes += [
+                "META-INF/versions/9/OSGI-INF/MANIFEST.MF",
+                "META-INF/BCKEY.DSA",
+                "META-INF/BCKEY.SF",
+                "META-INF/BC2048KE.DSA",
+                "META-INF/BC2048KE.SF",
+            ]
+        }
+    }
+}
+
+dependencies {
+    implementation("org.bouncycastle:bcprov-jdk18on:1.87")
+    implementation("com.google.firebase:firebase-messaging:24.1.0")
+}

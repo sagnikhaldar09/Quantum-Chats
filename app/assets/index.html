@@ -389,14 +389,18 @@
         </div>
         <div class="s-row" style="flex-direction:column;align-items:stretch;gap:4px">
           <div class="s-title">Connection Privacy Mode</div>
-          <div class="s-desc" id="mode-desc">Relay Mode: 12h encrypted dropbox when peers are offline.</div>
+          <div class="s-desc" id="mode-desc">Hybrid: Direct P2P when both phones are open. Encrypted relay + blind push wake used only when the other phone is closed.</div>
           <div class="seg-ctrl">
             <button class="seg-btn" id="btn-mode-p2p" onclick="setPrivacyMode(false)">P2P-Only</button>
-            <button class="seg-btn" id="btn-mode-relay" onclick="setPrivacyMode(true)">Relay Mode</button>
+            <button class="seg-btn" id="btn-mode-relay" onclick="setPrivacyMode(true)">Hybrid (P2P + Relay)</button>
           </div>
         </div>
         <div class="s-row">
-          <div><div class="s-title">Instant Message Receive</div><div class="s-desc">Get alerts even when closed (Relay Mode only; shows Active apps)</div></div>
+          <div><div class="s-title">Instant Push Alerts (Blind Wake)</div><div class="s-desc" id="up-status">WhatsApp-style closed-app alerts · Zero Active apps warning</div></div>
+          <div id="toggle-push" class="toggle" onclick="togglePushWake()"></div>
+        </div>
+        <div class="s-row">
+          <div><div class="s-title">Background Service (Optional)</div><div class="s-desc">Keeps retrying queued P2P &amp; relay sync when closed (works in Hybrid &amp; P2P-Only; shows Active apps)</div></div>
           <div id="toggle-bg" class="toggle" onclick="toggleBgService()"></div>
         </div>
         <div class="s-row">
@@ -439,11 +443,30 @@
       <div class="s-group" style="padding-bottom:14px">
         <span class="field-lbl">MQTT WSS Broker (Signaling)</span>
         <input id="cfg-broker" placeholder="wss://broker.emqx.io:8084/mqtt" />
-        <span class="field-lbl">TURN Relay (Optional, for strict 5G/CGNAT)</span>
+        <span class="field-lbl">Offline Relay URL (HTTPS ntfy-compatible)</span>
+        <input id="cfg-relay" placeholder="https://ntfy.sh" />
+        <span class="field-lbl">Blind Wake Push Server (HTTPS)</span>
+        <input id="cfg-wake" placeholder="https://qmesh-wake-relay-134690331487.asia-south1.run.app" />
+        <div class="s-row" style="padding:10px 0 4px">
+          <div class="row-body">
+            <div class="s-title">Tor / Orbot SOCKS5 Proxy (Relay)</div>
+            <div class="s-desc">Route offline relay traffic &amp; DNS via SOCKS5</div>
+          </div>
+          <div id="toggle-proxy" class="toggle" onclick="toggleProxyMode()"></div>
+        </div>
+        <input id="cfg-socks" placeholder="127.0.0.1:9050" />
+        <span class="field-lbl">TURN Relay (Optional, for strict 5G/CGNAT &amp; IP hiding)</span>
         <input id="cfg-turn-url" placeholder="turn:server:3478" />
         <div class="row-2" style="margin-top:6px">
           <input id="cfg-turn-user" placeholder="TURN user" />
           <input id="cfg-turn-pass" placeholder="TURN pass" type="password" />
+        </div>
+        <div class="s-row" style="padding:10px 0 6px">
+          <div class="row-body">
+            <div class="s-title">Hide IP from Peers (TURN-Only)</div>
+            <div class="s-desc">Forces WebRTC through TURN when configured</div>
+          </div>
+          <div id="toggle-force-relay" class="toggle" onclick="toggleForceRelay()"></div>
         </div>
         <button class="btn ghost" onclick="saveNetSettings()">Save Network Config</button>
       </div>
@@ -451,7 +474,7 @@
       <button class="btn danger" onclick="confirmPanicWipe()">Panic Wipe Vault &amp; Exit</button>
 
       <div class="version-footer">
-        Quantum Chats for Android v6.2<br/>
+        Quantum Chats for Android v6.9<br/>
         NIST ML-KEM-768 + X25519 · Ed25519 · AES-256-GCM
       </div>
     </div>
@@ -493,7 +516,11 @@
 
   <div class="ban-bar" id="chat-ban-bar">You are banned from this group by an operator.</div>
   <div class="xfer-bar" id="xfer-bar">
-    <div class="xfer-top"><span class="xfer-name" id="xfer-name">Transferring...</span><span class="xfer-pct" id="xfer-pct">0%</span></div>
+    <div class="xfer-top" style="display:flex;align-items:center;gap:8px">
+      <span class="xfer-name" id="xfer-name" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Transferring...</span>
+      <span class="xfer-pct" id="xfer-pct">0%</span>
+      <button id="xfer-cancel-btn" onclick="cancelActiveTransfer()" style="background:rgba(239,68,68,0.14);color:#EF4444;border:1px solid rgba(239,68,68,0.35);border-radius:8px;padding:3px 9px;font-size:11.5px;font-weight:600;cursor:pointer">Cancel</button>
+    </div>
     <div class="xfer-track"><div class="xfer-fill" id="xfer-fill"></div></div>
   </div>
   <div class="rec-bar" id="rec-bar">
@@ -704,25 +731,50 @@ function avatarColor(str) {
 function initials(str) { return (str || "?").trim().charAt(0).toUpperCase(); }
 
 let xferHideTimer = null;
-function setXferProgress(label, pct) {
+let activeTransfer = null; // { id, peer, dir: "send"|"recv" }
+const cancelledTransfers = {};
+
+function setXferProgress(label, pct, info) {
   const bar = document.getElementById("xfer-bar");
   const nm = document.getElementById("xfer-name");
   const pc = document.getElementById("xfer-pct");
   const fl = document.getElementById("xfer-fill");
   if (!bar) return;
   clearTimeout(xferHideTimer);
+  if (info && info.id) activeTransfer = info;
   const clamped = Math.max(0, Math.min(100, Math.round(pct || 0)));
   nm.textContent = label;
   pc.textContent = clamped + "%";
   fl.style.width = clamped + "%";
   bar.classList.add("active");
-  if (clamped >= 100) {
+  if (clamped < 100) {
+    try { if (window.PqcBridge.setTransferActive) window.PqcBridge.setTransferActive(true); } catch(e) {}
+  } else {
+    activeTransfer = null;
+    try { if (window.PqcBridge.setTransferActive) window.PqcBridge.setTransferActive(false); } catch(e) {}
     xferHideTimer = setTimeout(() => bar.classList.remove("active"), 900);
   }
 }
 function hideXferProgress() {
   const bar = document.getElementById("xfer-bar");
   if (bar) bar.classList.remove("active");
+  activeTransfer = null;
+  try { if (window.PqcBridge.setTransferActive) window.PqcBridge.setTransferActive(false); } catch(e) {}
+}
+function cancelActiveTransfer() {
+  const cur = activeTransfer;
+  if (cur && cur.id) {
+    cancelledTransfers[cur.id] = true;
+    if (cur.dir === "recv") {
+      delete incomingFiles[cur.id];
+      try { window.PqcBridge.abortFileStream(cur.id); } catch(e) {}
+    }
+    if (cur.peer && isPeerLive(cur.peer)) {
+      try { sendEncryptedToPeer(cur.peer, { kind: "stream_cancel", id: cur.id }); } catch(e) {}
+    }
+  }
+  hideXferProgress();
+  showToast("Transfer cancelled");
 }
 
 function promptBgIfLargeFile(sizeBytes, fileName) {
@@ -750,7 +802,8 @@ function showToast(msg) {
 }
 
 function buildRtcConfig() {
-  const ice = [
+  const useTurnOnly = !!(settings.forceRelay && settings.turnUrl);
+  const ice = useTurnOnly ? [] : [
     { urls: "stun:stun.l.google.com:19302" },
     { urls: "stun:stun1.l.google.com:19302" },
     { urls: "stun:stun.cloudflare.com:3478" }
@@ -761,7 +814,9 @@ function buildRtcConfig() {
     if (settings.turnPass) t.credential = settings.turnPass;
     ice.push(t);
   }
-  return { iceServers: ice, iceCandidatePoolSize: 1 };
+  const cfg = { iceServers: ice, iceCandidatePoolSize: 1 };
+  if (useTurnOnly) cfg.iceTransportPolicy = "relay";
+  return cfg;
 }
 
 function init() {
@@ -795,6 +850,7 @@ window.onVaultUpdated = function() {
   } else {
     renderLists();
   }
+  if (typeof updatePushStatusUI === "function") updatePushStatusUI();
 };
 
 function pollSealedInbox() {
@@ -896,16 +952,42 @@ function syncSettingsUI() {
   const mDesc = document.getElementById("mode-desc");
   if (mDesc) {
     mDesc.textContent = isRelay
-      ? "Relay Mode: 12h encrypted dropbox when peers are offline."
-      : "P2P-Only: Zero offline relay drops. Extra metadata privacy.";
+      ? "Hybrid: Direct P2P when both phones are open. Encrypted relay + blind push wake used only when the other phone is closed."
+      : "P2P-Only: Zero offline relay traffic. Messages wait until both phones are online together.";
   }
-  document.getElementById("toggle-bg").classList.toggle("on", !!settings.bgService);
+  const tPush = document.getElementById("toggle-push");
+  if (tPush) tPush.classList.toggle("on", settings.pushWake !== false && isRelay);
+  const tBg = document.getElementById("toggle-bg");
+  if (tBg) tBg.classList.toggle("on", !!settings.bgService);
   document.getElementById("toggle-ss").classList.toggle("on", !!settings.allowScreenshots);
+  const tProxy = document.getElementById("toggle-proxy");
+  if (tProxy) tProxy.classList.toggle("on", !!settings.proxyEnabled);
+  const tForce = document.getElementById("toggle-force-relay");
+  if (tForce) tForce.classList.toggle("on", !!settings.forceRelay);
   document.getElementById("cfg-broker").value = settings.brokerUrl || "wss://broker.emqx.io:8084/mqtt";
+  const cfgRelay = document.getElementById("cfg-relay");
+  if (cfgRelay) cfgRelay.value = settings.relayUrl || "https://ntfy.sh";
+  const cfgWake = document.getElementById("cfg-wake");
+  if (cfgWake) cfgWake.value = settings.wakePushUrl || "https://qmesh-wake-relay-134690331487.asia-south1.run.app";
+  const cfgSocks = document.getElementById("cfg-socks");
+  if (cfgSocks) cfgSocks.value = settings.socksProxy || "127.0.0.1:9050";
   document.getElementById("cfg-turn-url").value = settings.turnUrl || "";
   document.getElementById("cfg-turn-user").value = settings.turnUser || "";
   document.getElementById("cfg-turn-pass").value = settings.turnPass || "";
   updateOutboxStat();
+  updatePushStatusUI();
+}
+
+function updatePushStatusUI() {
+  const el = document.getElementById("up-status");
+  if (!el) return;
+  if (settings.offlineRelay === false) {
+    el.textContent = "Paused in P2P-Only mode";
+  } else if (settings.pushWake === false) {
+    el.textContent = "OFF (uses silent ~1m/15m background check)";
+  } else {
+    el.textContent = "ON · Blind zero-content wakeups when closed · Zero Active apps";
+  }
 }
 
 function updateOutboxStat() {
@@ -923,23 +1005,30 @@ function toggleTheme() {
 
 function setPrivacyMode(useRelay) {
   settings.offlineRelay = !!useRelay;
-  if (!settings.offlineRelay && settings.bgService) {
-    settings.bgService = false;
-  }
   window.PqcBridge.saveSettings(JSON.stringify(settings));
   syncSettingsUI();
-  showToast(useRelay ? "Relay Mode ON (12h encrypted inbox)" : "P2P-Only Mode ON (zero relay traffic)");
+  showToast(useRelay ? "Hybrid Mode ON (Direct P2P + Relay fallback)" : "P2P-Only Mode ON (zero relay traffic)");
+}
+
+function togglePushWake() {
+  if (settings.offlineRelay === false) {
+    showToast("Switch to Hybrid (P2P + Relay) to enable Instant Push Alerts");
+    return;
+  }
+  settings.pushWake = (settings.pushWake === false);
+  window.PqcBridge.saveSettings(JSON.stringify(settings));
+  syncSettingsUI();
+  showToast(settings.pushWake ? "Instant Push Alerts ON (no Active apps)" : "Instant Push Alerts OFF");
 }
 
 function toggleBgService() {
-  if (settings.offlineRelay === false) {
-    showToast("Switch to Relay Mode to use Instant Message Receive");
-    return;
-  }
   settings.bgService = !settings.bgService;
   window.PqcBridge.saveSettings(JSON.stringify(settings));
   syncSettingsUI();
-  showToast(settings.bgService ? "Instant Message Receive ON (Relay Mode)" : "Instant Message Receive OFF");
+  const modeLabel = (settings.offlineRelay === false) ? "P2P-Only retry" : "Hybrid P2P + Relay";
+  showToast(settings.bgService
+    ? ("Background Service ON (" + modeLabel + ")")
+    : "Background Service OFF (no Active apps warning)");
 }
 
 function toggleScreenshots() {
@@ -948,12 +1037,55 @@ function toggleScreenshots() {
   syncSettingsUI();
 }
 
+function toggleProxyMode() {
+  settings.proxyEnabled = !settings.proxyEnabled;
+  const socksInp = document.getElementById("cfg-socks");
+  if (socksInp) settings.socksProxy = socksInp.value.trim() || "127.0.0.1:9050";
+  window.PqcBridge.saveSettings(JSON.stringify(settings));
+  syncSettingsUI();
+  showToast(settings.proxyEnabled ? "Tor/SOCKS5 Relay Proxy ON" : "Tor/SOCKS5 Relay Proxy OFF");
+}
+
+function toggleForceRelay() {
+  const turnVal = (document.getElementById("cfg-turn-url").value || "").trim() || settings.turnUrl || "";
+  if (!settings.forceRelay && !turnVal) {
+    showToast("Enter a TURN server URL first to enable TURN-Only mode");
+    return;
+  }
+  settings.forceRelay = !settings.forceRelay;
+  window.PqcBridge.saveSettings(JSON.stringify(settings));
+  syncSettingsUI();
+  showToast(settings.forceRelay ? "TURN-Only ON (IP hidden from peers)" : "TURN-Only OFF (direct P2P allowed)");
+}
+
 function saveNetSettings() {
   settings.brokerUrl = document.getElementById("cfg-broker").value.trim() || "wss://broker.emqx.io:8084/mqtt";
+  const relayInp = document.getElementById("cfg-relay");
+  if (relayInp) {
+    let rv = relayInp.value.trim().replace(/\/+$/, "");
+    if (rv && !rv.startsWith("https://")) {
+      showToast("Relay URL must use https:// (reset to default)");
+      rv = "https://ntfy.sh";
+    }
+    settings.relayUrl = rv || "https://ntfy.sh";
+  }
+  const wakeInp = document.getElementById("cfg-wake");
+  if (wakeInp) {
+    let wv = wakeInp.value.trim().replace(/\/+$/, "");
+    if (wv && !wv.startsWith("https://")) {
+      showToast("Wake URL must use https:// (reset to default)");
+      wv = "https://qmesh-wake-relay-134690331487.asia-south1.run.app";
+    }
+    settings.wakePushUrl = wv || "https://qmesh-wake-relay-134690331487.asia-south1.run.app";
+  }
+  const socksInp = document.getElementById("cfg-socks");
+  if (socksInp) settings.socksProxy = socksInp.value.trim() || "127.0.0.1:9050";
   settings.turnUrl = document.getElementById("cfg-turn-url").value.trim();
   settings.turnUser = document.getElementById("cfg-turn-user").value.trim();
   settings.turnPass = document.getElementById("cfg-turn-pass").value.trim();
+  if (settings.forceRelay && !settings.turnUrl) settings.forceRelay = false;
   window.PqcBridge.saveSettings(JSON.stringify(settings));
+  syncSettingsUI();
   if (mqttClient) { try { mqttClient.end(true); } catch(e){} mqttClient = null; }
   connectSignaling();
   showToast("Network config saved");
@@ -990,13 +1122,21 @@ function openDocModal(section) {
       '</div>' +
       '<div class="doc-block"><div class="doc-h">Why P2P-Only Mode?</div>' +
         '<ul class="doc-list">' +
-          '<li><b>Advantage:</b> No relay server stores your offline messages. Once connected, messages flow directly phone-to-phone.</li>' +
+          '<li><b>Advantage:</b> Completely pauses all offline relay polling and background wake jobs. Messages flow directly phone-to-phone.</li>' +
           '<li><b>Disadvantage:</b> Both phones usually need QMesh open together to deliver messages live (otherwise they stay queued in your local Outbox).</li>' +
-          '<li><b>Disadvantage:</b> Direct peer-to-peer connections let the other person\'s phone see your IP address during the handshake.</li>' +
+          '<li><b>Tip:</b> Combine with <b>TURN-Only Mode</b> below to keep your IP address private from peers during live connections.</li>' +
+        '</ul>' +
+      '</div>' +
+      '<div class="doc-block"><div class="doc-h">Extra Anonymity Controls</div>' +
+        '<ul class="doc-list">' +
+          '<li><b>Blind Zero-Content Push Wake:</b> Uses a minimal 1-byte wake ping to deliver WhatsApp-style closed-app notifications with zero message content, zero usernames, and zero "Active apps" warning.</li>' +
+          '<li><b>Custom HTTPS Relay:</b> Point offline drops to your own self-hosted HTTPS ntfy-compatible server instead of the default public relay.</li>' +
+          '<li><b>Tor / Orbot SOCKS5 Proxy:</b> Route offline relay traffic and DNS lookups through your local Orbot proxy (127.0.0.1:9050) for stronger network privacy.</li>' +
+          '<li><b>Hide IP from Peers (TURN-Only):</b> Routes live WebRTC connections exclusively through your configured TURN server and omits public STUN servers.</li>' +
         '</ul>' +
       '</div>' +
       '<div class="doc-block"><div class="doc-h">VPN Tip for Extra Anonymity</div>' +
-        '<p class="doc-p">If you want more anonymity, turn on a trusted VPN on your phone while using QMesh. Note that a VPN <b>only hides your IP address</b> from servers, your ISP, and peers—message timing and packet sizes can still be observed on public relays.</p>' +
+        '<p class="doc-p">If you want system-wide IP privacy across both live signaling and offline relays, enable a trusted VPN or Orbot VPN mode on your phone while using QMesh.</p>' +
       '</div>' +
       '<button class="btn ghost" onclick="openDocModal(\'nerds\')">Technical Terms for Nerds →</button>';
   } else if (section === "nerds") {
@@ -1004,12 +1144,13 @@ function openDocModal(section) {
     body.innerHTML =
       '<div class="doc-block"><div class="doc-h"><span class="nerd-term">ML-KEM-768</span> (Kyber)</div><p class="doc-p">NIST-standardized post-quantum key encapsulation mechanism designed to resist future quantum computer attacks.</p></div>' +
       '<div class="doc-block"><div class="doc-h"><span class="nerd-term">X25519</span> + <span class="nerd-term">HKDF-SHA256</span></div><p class="doc-p">Classical elliptic-curve Diffie-Hellman key agreement combined with ML-KEM-768 via HKDF-SHA256 so sessions remain safe even if either primitive were ever weakened.</p></div>' +
-      '<div class="doc-block"><div class="doc-h"><span class="nerd-term">AES-256-GCM</span> + AAD</div><p class="doc-p">Authenticated encryption with 256-bit keys and strict sequence-number Associated Data (QMESH-V35:&lt;seq&gt;) to block tampering and replay attacks.</p></div>' +
-      '<div class="doc-block"><div class="doc-h"><span class="nerd-term">Ed25519</span> Signing &amp; Pinning</div><p class="doc-p">Digital signatures used on connection offers, offline sealed boxes, group messages, and delete tombstones. Peer keys are pinned locally to detect MITM key swaps.</p></div>' +
-      '<div class="doc-block"><div class="doc-h">Symmetric + Ephemeral DH Ratchet</div><p class="doc-p">Every message derives a one-time key via HMAC-SHA256. Every 20 messages, an ephemeral X25519 DH rekey rotates session state for forward and post-compromise secrecy.</p></div>' +
-      '<div class="doc-block"><div class="doc-h"><span class="nerd-term">QM45:</span> Sealed Offline Boxes</div><p class="doc-p">Offline drops sent over native Java HttpURLConnection (ntfy.sh) wrap a fresh ML-KEM-768 + ephemeral X25519 + AES-256-GCM payload signed with Ed25519 on a SHA-256 hashed topic (qm_...).</p></div>' +
-      '<div class="doc-block"><div class="doc-h">Transport: WebRTC + MQTT WSS</div><p class="doc-p">Signaling uses hashed MQTT WSS topics (broker.emqx.io). Live chats and chunked files (unlimited 1 GB+ streaming) run over ordered WebRTC DataChannels with STUN/optional TURN.</p></div>' +
-      '<div class="doc-block"><div class="doc-h">Local Storage &amp; OS Hardening</div><p class="doc-p">Encrypted at rest via Android Keystore AES-256-GCM with backups disabled. Enforces FLAG_SECURE, overlay blocking, and ACCESSIBILITY_DATA_SENSITIVE_YES by default.</p></div>';
+      '<div class="doc-block"><div class="doc-h"><span class="nerd-term">AES-256-GCM</span> + AAD</div><p class="doc-p">Authenticated encryption with 256-bit keys and strict sequence-number Associated Data (QMESH-V35:&lt;seq&gt;) to verify integrity and prevent replay.</p></div>' +
+      '<div class="doc-block"><div class="doc-h"><span class="nerd-term">Ed25519</span> Signing &amp; Pinning</div><p class="doc-p">Digital signatures used on connection offers, offline sealed boxes, group messages, and delete tombstones. Peer keys are pinned locally and group join codes use constant-time verification.</p></div>' +
+      '<div class="doc-block"><div class="doc-h">Symmetric + Ephemeral DH Ratchet</div><p class="doc-p">Every message derives a one-time key via HMAC-SHA256 with a bounded skipped-key cache so reordered packets deliver smoothly while duplicates are rejected. Every 20 messages, an ephemeral X25519 DH rekey rotates session state for forward and post-compromise secrecy.</p></div>' +
+      '<div class="doc-block"><div class="doc-h"><span class="nerd-term">QM45:</span> Sealed Offline Boxes</div><p class="doc-p">Offline drops sent over HTTPS-only native Java networking (customizable ntfy-compatible relay) wrap a fresh ML-KEM-768 + ephemeral X25519 + AES-256-GCM payload signed with Ed25519 on a SHA-256 hashed topic (qm_...), with a 24-hour freshness window and encrypted persistent deduplication.</p></div>' +
+      '<div class="doc-block"><div class="doc-h">Tor / SOCKS5 &amp; <span class="nerd-term">TURN-Only</span> Transport</div><p class="doc-p">Relay connections support SOCKS5 proxying with remote DNS resolution (unresolved InetSocketAddress) so hostnames stay inside the tunnel. Enabling TURN-Only sets iceTransportPolicy: "relay" and disables public STUN servers.</p></div>' +
+      '<div class="doc-block"><div class="doc-h">Transport: WebRTC + MQTT WSS</div><p class="doc-p">Signaling uses hashed MQTT WSS topics (configurable broker). Live chats and chunked files (unlimited 1 GB+ streaming) run over ordered WebRTC DataChannels with STUN or optional TURN-Only relay.</p></div>' +
+      '<div class="doc-block"><div class="doc-h">Local Storage &amp; App Isolation</div><p class="doc-p">Encrypted at rest via Android Keystore AES-256-GCM with backups disabled and canonical path confinement. Enforces FLAG_SECURE, overlay blocking, ACCESSIBILITY_DATA_SENSITIVE_YES, strict Content-Security-Policy, and asset-locked WebView permissions.</p></div>';
   } else if (section === "how") {
     title.textContent = "How Quantum Chats Works";
     body.innerHTML =
@@ -1021,9 +1162,11 @@ function openDocModal(section) {
     title.textContent = "Security & Encryption";
     body.innerHTML =
       '<div class="doc-block"><div class="doc-h">Hybrid Post-Quantum Key Exchange</div><p class="doc-p">Every session combines NIST-standardized ML-KEM-768 (post-quantum cryptography) with classical X25519 elliptic-curve key agreement, fused through HKDF-SHA256.</p></div>' +
-      '<div class="doc-block"><div class="doc-h">Per-Message Ratchet &amp; Auto DH Rotation</div><p class="doc-p">Each message and file chunk is sealed with a fresh one-time AES-256-GCM key and strict sequence verification. An ephemeral X25519 Diffie-Hellman ratchet automatically rotates session keys every 20 messages for continuous forward and post-compromise secrecy.</p></div>' +
-      '<div class="doc-block"><div class="doc-h">Signed Handshakes &amp; Safety Numbers</div><p class="doc-p">Every connection offer is signed with Ed25519 and pinned to your vault. You can verify any contact\'s 12-digit Safety Number or share a Zero-TOFU invite token for pre-verified linking.</p></div>' +
-      '<div class="doc-block"><div class="doc-h">Hardware Vault &amp; On-Screen Privacy</div><p class="doc-p">All local chats, keys, and outbox queues are encrypted at rest using Android Keystore AES-256-GCM with cloud backups disabled. Screenshots, screen recordings, recents previews, overlays, and accessibility readers are blocked by default.</p></div>';
+      '<div class="doc-block"><div class="doc-h">Per-Message Ratchet &amp; Auto DH Rotation</div><p class="doc-p">Each message and file chunk is sealed with a fresh one-time AES-256-GCM key, sequence verification, and smooth out-of-order recovery. An ephemeral X25519 Diffie-Hellman ratchet automatically rotates session keys every 20 messages for continuous forward and post-compromise secrecy.</p></div>' +
+      '<div class="doc-block"><div class="doc-h">Signed Handshakes &amp; Group Verification</div><p class="doc-p">Every connection offer is signed with Ed25519 and pinned to your vault. You can verify any contact\'s 12-digit Safety Number or share a Zero-TOFU invite token for pre-verified linking. Group invites enforce mandatory join codes with constant-time verification and 24-hour freshness checks on offline envelopes.</p></div>' +
+      '<div class="doc-block"><div class="doc-h">Network Anonymity Controls</div><p class="doc-p">Use your own self-hosted HTTPS relay, route offline drops and DNS lookups through a Tor / Orbot SOCKS5 proxy, enable TURN-Only mode to keep your IP private from peers, or switch to P2P-Only mode to pause all background relay polling completely.</p></div>' +
+      '<div class="doc-block"><div class="doc-h">Hardware Vault &amp; On-Screen Privacy</div><p class="doc-p">All local chats, keys, processed drop records, and outbox queues are encrypted at rest inside a confined Android Keystore AES-256-GCM vault with cloud backups disabled. Screenshots, screen recordings, recents previews, overlays, and accessibility readers are blocked by default, and Panic Wipe zeroes in-memory keys before destroying the vault.</p></div>' +
+      '<div class="doc-block"><div class="doc-h">Isolated Local Interface</div><p class="doc-p">The app interface runs strictly from bundled local assets with a Content-Security-Policy, dedicated audio-only permission handling, and safe DOM event binding for chats, invites, and media previews.</p></div>';
   } else {
     title.textContent = "Privacy Policy & Disclaimer";
     body.innerHTML =
@@ -1214,7 +1357,7 @@ function buildRowEl(it) {
   }
 
   row.innerHTML =
-    '<div class="' + avClass + '"' + avStyle + '>' + avLabel + dotHtml + '</div>' +
+    '<div class="' + avClass + '"' + avStyle + '>' + escapeHtml(avLabel) + dotHtml + '</div>' +
     '<div class="row-body">' +
       '<div class="row-top">' +
         '<div class="row-name">' + escapeHtml(it.name) + '</div>' +
@@ -1482,7 +1625,10 @@ function updateChatHeaderState() {
     if (banBar) banBar.style.display = "none";
     if (comp) comp.style.display = "flex";
     const live = isPeerLive(activeId);
-    document.getElementById("chat-sub").textContent = live ? "P2P Live · Auto-Synced" : "Waiting for peer · Auto-sync on";
+    const relayOn = settings.offlineRelay !== false;
+    document.getElementById("chat-sub").textContent = live
+      ? "P2P Live · Auto-Synced"
+      : (relayOn ? "Relay Active · Waiting for P2P" : "Waiting for peer · P2P-Only");
     actionBtn.style.display = live ? "none" : "inline-block";
     actionBtn.textContent = "Retry";
   } else if (activeMode === "group") {
@@ -2087,8 +2233,9 @@ function renderActiveMessages() {
 }
 
 function buildMediaBubbleHtml(mid, item) {
+  const safeMid = String(mid || "").replace(/[^a-zA-Z0-9_-]/g, "") || ("mf_" + Math.random().toString(16).slice(2));
   const dUrl = resolveMediaDataUrl(item);
-  mediaCache[mid] = { name: item.name, mime: item.mime, size: item.size, dataUrl: dUrl, mediaRef: item.mediaRef };
+  mediaCache[safeMid] = { name: item.name, mime: item.mime, size: item.size, dataUrl: dUrl, mediaRef: item.mediaRef };
   if (!dUrl) {
     return '<div class="file-row">' + ICO_CLIP + '<span class="file-name">' + escapeHtml(item.name || "File") + ' (' + formatBytes(item.size || 0) + ') · Syncing...</span></div>';
   }
@@ -2097,26 +2244,27 @@ function buildMediaBubbleHtml(mid, item) {
     const mDur = (item.name || "").match(/voice_(\d+)s_/);
     const durLabel = mDur ? formatDur(parseInt(mDur[1], 10)) : formatBytes(item.size || 0);
     return '<div class="voice-box">' +
-      '<button class="voice-play" id="vp-btn-' + mid + '" onclick="toggleVoicePlay(event, \'' + mid + '\')">' + ICO_PLAY + '</button>' +
+      '<button class="voice-play" id="vp-btn-' + safeMid + '" onclick="toggleVoicePlay(event, \'' + safeMid + '\')">' + ICO_PLAY + '</button>' +
       '<div class="voice-mid">' +
-        '<div class="voice-bar-bg"><div class="voice-bar-fill" id="vp-fill-' + mid + '"></div></div>' +
-        '<div class="voice-dur" id="vp-dur-' + mid + '">' + escapeHtml(durLabel) + ' · Voice</div>' +
+        '<div class="voice-bar-bg"><div class="voice-bar-fill" id="vp-fill-' + safeMid + '"></div></div>' +
+        '<div class="voice-dur" id="vp-dur-' + safeMid + '">' + escapeHtml(durLabel) + ' · Voice</div>' +
       '</div>' +
-      '<button class="save-mini" onclick="saveMediaById(event, \'' + mid + '\')">Save</button>' +
+      '<button class="save-mini" onclick="saveMediaById(event, \'' + safeMid + '\')">Save</button>' +
     '</div>';
   }
   if (mime.startsWith("video/")) {
-    const vUrl = dataUrlToBlobUrl(mid, dUrl, mime);
-    return '<div class="vid-thumb-wrap" onclick="openPreviewById(\'' + mid + '\')">' +
-      '<video src="' + vUrl + '#t=0.1" preload="metadata" muted playsinline></video>' +
+    const vUrl = dataUrlToBlobUrl(safeMid, dUrl, mime);
+    const safeVUrl = escapeHtml(vUrl);
+    return '<div class="vid-thumb-wrap" onclick="openPreviewById(\'' + safeMid + '\')">' +
+      '<video src="' + safeVUrl + '#t=0.1" preload="metadata" muted playsinline></video>' +
       '<div class="vid-play-btn">' + ICO_PLAY + '</div>' +
     '</div>' +
-    '<div class="file-row" onclick="openPreviewById(\'' + mid + '\')">' + ICO_VID + '<span class="file-name">' + escapeHtml(item.name) + ' (' + formatBytes(item.size || 0) + ')</span><button class="save-mini" onclick="saveMediaById(event, \'' + mid + '\')">Save</button></div>';
+    '<div class="file-row" onclick="openPreviewById(\'' + safeMid + '\')">' + ICO_VID + '<span class="file-name">' + escapeHtml(item.name) + ' (' + formatBytes(item.size || 0) + ')</span><button class="save-mini" onclick="saveMediaById(event, \'' + safeMid + '\')">Save</button></div>';
   }
-  let body = mime.startsWith("image/")
-    ? '<img class="thumb" src="' + dUrl + '" onclick="openPreviewById(\'' + mid + '\')" />'
+  let body = (mime.startsWith("image/") && dUrl.startsWith("data:image/"))
+    ? '<img class="thumb" src="' + escapeHtml(dUrl) + '" onclick="openPreviewById(\'' + safeMid + '\')" />'
     : "";
-  body += '<div class="file-row" onclick="openPreviewById(\'' + mid + '\')">' + ICO_CLIP + '<span class="file-name">' + escapeHtml(item.name) + ' (' + formatBytes(item.size || 0) + ')</span><button class="save-mini" onclick="saveMediaById(event, \'' + mid + '\')">Save</button></div>';
+  body += '<div class="file-row" onclick="openPreviewById(\'' + safeMid + '\')">' + ICO_CLIP + '<span class="file-name">' + escapeHtml(item.name) + ' (' + formatBytes(item.size || 0) + ')</span><button class="save-mini" onclick="saveMediaById(event, \'' + safeMid + '\')">Save</button></div>';
   return body;
 }
 
@@ -2135,29 +2283,35 @@ function appendDirectBubble(m) {
   }
 
   if (m.kind === "stream_saved") {
-    const sUri = (m.uri || "").replace(/'/g, "");
-    const sMime = (m.mime || "*/*").replace(/'/g, "");
-    const btnLbl = (m.mime || "").startsWith("video/") ? "Play" : "Open";
+    const rawUri = String(m.uri || "");
+    const rawMime = String(m.mime || "*/*");
+    const btnLbl = rawMime.startsWith("video/") ? "Play" : "Open";
     el.innerHTML =
-      '<div class="file-row" onclick="openSavedMedia(\'' + sUri + '\', \'' + sMime + '\')">' +
-        ((m.mime || "").startsWith("video/") ? ICO_VID : ICO_CLIP) +
+      '<div class="file-row">' +
+        (rawMime.startsWith("video/") ? ICO_VID : ICO_CLIP) +
         '<span class="file-name">' + escapeHtml(m.name || "File") + ' (' + formatBytes(m.size || 0) + ')</span>' +
-        '<button class="save-mini" onclick="event.stopPropagation();openSavedMedia(\'' + sUri + '\', \'' + sMime + '\')">' + btnLbl + '</button>' +
+        '<button class="save-mini">' + btnLbl + '</button>' +
       '</div><div style="font-size:11px;opacity:0.75;margin-top:4px">' + escapeHtml(m.path || "") + '</div>' +
       '<div class="meta"><span>' + t + '</span>' + statusHtml + '</div>';
+    const fr = el.querySelector(".file-row");
+    const btn = el.querySelector(".save-mini");
+    if (fr) fr.addEventListener("click", () => openSavedMedia(rawUri, rawMime));
+    if (btn) btn.addEventListener("click", (e) => { e.stopPropagation(); openSavedMedia(rawUri, rawMime); });
   } else if (m.kind === "file" && (m.dataUrl || m.mediaRef)) {
-    const mid = m.id || ("mf_" + Math.random().toString(16).slice(2));
+    const mid = String(m.id || "").replace(/[^a-zA-Z0-9_-]/g, "") || ("mf_" + Math.random().toString(16).slice(2));
     el.innerHTML = buildMediaBubbleHtml(mid, m) + '<div class="meta"><span>' + t + '</span>' + statusHtml + '</div>';
   } else if (m.text && m.text.trim().startsWith("qmesh-grp://")) {
     let gName = "Encrypted Group";
-    try { const d = decodeGroupToken(m.text.trim()); if (d && d.name) gName = d.name; } catch(e) {}
-    const safeTok = m.text.trim().replace(/'/g, "");
+    const rawTok = m.text.trim();
+    try { const d = decodeGroupToken(rawTok); if (d && d.name) gName = d.name; } catch(e) {}
     el.innerHTML =
       '<div class="invite-card">' +
         '<div class="invite-card-title"># ' + escapeHtml(gName) + '</div>' +
         '<div class="invite-card-sub">Tap below to join this P2P + Relay group</div>' +
-        '<button class="save-mini" style="align-self:flex-start;padding:7px 14px;font-size:12px" onclick="event.stopPropagation();joinGroupByToken(\'' + safeTok + '\')">Join Group</button>' +
+        '<button class="save-mini" style="align-self:flex-start;padding:7px 14px;font-size:12px">Join Group</button>' +
       '</div><div class="meta"><span>' + t + '</span>' + statusHtml + '</div>';
+    const joinBtn = el.querySelector(".save-mini");
+    if (joinBtn) joinBtn.addEventListener("click", (e) => { e.stopPropagation(); joinGroupByToken(rawTok); });
   } else {
     el.innerHTML = escapeHtml(m.text) + '<div class="meta"><span>' + t + '</span>' + statusHtml + '</div>';
   }
@@ -2178,18 +2332,22 @@ function appendGroupBubble(ev) {
   const tag = isMe ? "" : ('<div class="sender-tag">' + escapeHtml(ev.author) + opBadge + '</div>');
 
   if (ev.kind === "stream_saved") {
-    const sUri = (ev.uri || "").replace(/'/g, "");
-    const sMime = (ev.mime || "*/*").replace(/'/g, "");
-    const btnLbl = (ev.mime || "").startsWith("video/") ? "Play" : "Open";
+    const rawUri = String(ev.uri || "");
+    const rawMime = String(ev.mime || "*/*");
+    const btnLbl = rawMime.startsWith("video/") ? "Play" : "Open";
     el.innerHTML = tag +
-      '<div class="file-row" onclick="openSavedMedia(\'' + sUri + '\', \'' + sMime + '\')">' +
-        ((ev.mime || "").startsWith("video/") ? ICO_VID : ICO_CLIP) +
+      '<div class="file-row">' +
+        (rawMime.startsWith("video/") ? ICO_VID : ICO_CLIP) +
         '<span class="file-name">' + escapeHtml(ev.name || "File") + ' (' + formatBytes(ev.size || 0) + ')</span>' +
-        '<button class="save-mini" onclick="event.stopPropagation();openSavedMedia(\'' + sUri + '\', \'' + sMime + '\')">' + btnLbl + '</button>' +
+        '<button class="save-mini">' + btnLbl + '</button>' +
       '</div><div style="font-size:11px;opacity:0.75;margin-top:4px">' + escapeHtml(ev.path || "") + '</div>' +
       '<div class="meta"><span>' + t + ' · SIG</span></div>';
+    const fr = el.querySelector(".file-row");
+    const btn = el.querySelector(".save-mini");
+    if (fr) fr.addEventListener("click", () => openSavedMedia(rawUri, rawMime));
+    if (btn) btn.addEventListener("click", (e) => { e.stopPropagation(); openSavedMedia(rawUri, rawMime); });
   } else if (ev.kind === "file" && (ev.dataUrl || ev.mediaRef)) {
-    const mid = ev.id || ("gmf_" + Math.random().toString(16).slice(2));
+    const mid = String(ev.id || "").replace(/[^a-zA-Z0-9_-]/g, "") || ("gmf_" + Math.random().toString(16).slice(2));
     el.innerHTML = tag + buildMediaBubbleHtml(mid, ev) + '<div class="meta"><span>' + t + ' · SIG</span></div>';
   } else {
     el.innerHTML = tag + escapeHtml(ev.text || "") + '<div class="meta"><span>' + t + ' · SIG</span></div>';
@@ -2295,6 +2453,7 @@ function autoSyncTick() {
     }
   });
 }
+window.autoSyncTick = autoSyncTick;
 
 function announcePresenceToAll() {
   if (!mqttClient || !mqttClient.connected) return;
@@ -2459,7 +2618,9 @@ function bindDataChannel(conn, peer) {
             received: 0, savedPath: res.path
           };
           if ((inner.groupId && activeMode === "group" && activeId === inner.groupId) || (!inner.groupId && activeMode === "direct" && activeId === peer)) {
-            setXferProgress("Receiving " + inner.name, 0);
+            setXferProgress("Receiving " + inner.name, 0, { id: inner.id, peer: peer, dir: "recv" });
+          } else {
+            try { if (window.PqcBridge.setTransferActive) window.PqcBridge.setTransferActive(true); } catch(e) {}
           }
         }
       } else if (inner.kind === "stream_chunk") {
@@ -2469,13 +2630,23 @@ function bindDataChannel(conn, peer) {
         f.received++;
         if (f.received === f.total || f.received % 8 === 0) {
           if ((f.isGroup && activeMode === "group" && activeId === f.groupId) || (!f.isGroup && activeMode === "direct" && activeId === peer)) {
-            setXferProgress("Receiving " + f.name + " (" + formatBytes(f.size) + ")", (f.received / f.total) * 100);
+            setXferProgress("Receiving " + f.name + " (" + formatBytes(f.size) + ")", (f.received / f.total) * 100, { id: inner.id, peer: peer, dir: "recv" });
           }
         }
+      } else if (inner.kind === "stream_cancel") {
+        const f = incomingFiles[inner.id];
+        if (f && f.isStream) {
+          delete incomingFiles[inner.id];
+          try { window.PqcBridge.abortFileStream(inner.id); } catch(e) {}
+        }
+        cancelledTransfers[inner.id] = true;
+        hideXferProgress();
+        showToast("Transfer cancelled by peer");
       } else if (inner.kind === "stream_done") {
         const f = incomingFiles[inner.id];
         if (!f || !f.isStream) return;
         delete incomingFiles[inner.id];
+        hideXferProgress();
         const cls = JSON.parse(window.PqcBridge.closeFileStream(inner.id));
         const finalPath = (cls && cls.path) ? cls.path : (f.savedPath || "Download/QuantumChats");
         const finalUri = (cls && cls.uri) ? cls.uri : "";
@@ -3167,22 +3338,40 @@ async function streamLargeFileToPeer(peer, file, streamId, groupId, ts, sig) {
   })) return false;
 
   const conn = peerConns[peer];
+  activeTransfer = { id: streamId, peer: peer, dir: "send" };
+  try { if (window.PqcBridge.setTransferActive) window.PqcBridge.setTransferActive(true); } catch(e) {}
   for (let i = 0; i < total; i++) {
+    if (cancelledTransfers[streamId]) {
+      delete cancelledTransfers[streamId];
+      hideXferProgress();
+      return false;
+    }
     if (!isPeerLive(peer)) { hideXferProgress(); return false; }
     while (conn && conn.dc && conn.dc.bufferedAmount > 1024 * 1024) {
+      if (cancelledTransfers[streamId]) {
+        delete cancelledTransfers[streamId];
+        hideXferProgress();
+        return false;
+      }
       await new Promise(r => setTimeout(r, 25));
     }
     const slice = file.slice(i * STREAM_CHUNK_BYTES, Math.min(file.size, (i + 1) * STREAM_CHUNK_BYTES));
     const b64 = await readBlobSliceB64(slice);
+    if (cancelledTransfers[streamId]) {
+      delete cancelledTransfers[streamId];
+      hideXferProgress();
+      return false;
+    }
     if (!sendEncryptedToPeer(peer, { kind: "stream_chunk", id: streamId, idx: i, data: b64 })) {
       hideXferProgress();
       return false;
     }
     if (i === total - 1 || i % 8 === 0) {
-      setXferProgress("Sending " + file.name + " (" + formatBytes(file.size) + ")", ((i + 1) / total) * 100);
+      setXferProgress("Sending " + file.name + " (" + formatBytes(file.size) + ")", ((i + 1) / total) * 100, { id: streamId, peer: peer, dir: "send" });
     }
   }
   sendEncryptedToPeer(peer, { kind: "stream_done", id: streamId });
+  try { if (window.PqcBridge.setTransferActive) window.PqcBridge.setTransferActive(false); } catch(e) {}
   maybeTriggerDhRatchet(peer);
   return true;
 }

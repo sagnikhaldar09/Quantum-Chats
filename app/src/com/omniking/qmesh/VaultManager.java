@@ -47,6 +47,19 @@ public class VaultManager {
         return kg.generateKey();
     }
 
+    private File resolveVaultFile(String filename) throws Exception {
+        if (filename == null || filename.trim().isEmpty()) {
+            throw new IllegalArgumentException("Empty vault filename");
+        }
+        File base = vaultDir.getCanonicalFile();
+        File target = new File(base, filename).getCanonicalFile();
+        String basePath = base.getPath() + File.separator;
+        if (!target.getPath().startsWith(basePath)) {
+            throw new SecurityException("Blocked vault path traversal");
+        }
+        return target;
+    }
+
     public synchronized void writeString(String filename, String content) {
         try {
             if (!vaultDir.exists()) vaultDir.mkdirs();
@@ -56,7 +69,7 @@ public class VaultManager {
             byte[] iv = cipher.getIV();
             byte[] ct = cipher.doFinal(content.getBytes(StandardCharsets.UTF_8));
 
-            File out = new File(vaultDir, filename);
+            File out = resolveVaultFile(filename);
             try (FileOutputStream fos = new FileOutputStream(out)) {
                 fos.write(iv.length);
                 fos.write(iv);
@@ -70,7 +83,7 @@ public class VaultManager {
 
     public synchronized String readString(String filename) {
         try {
-            File f = new File(vaultDir, filename);
+            File f = resolveVaultFile(filename);
             if (!f.exists()) return null;
             byte[] raw;
             try (FileInputStream fis = new FileInputStream(f);

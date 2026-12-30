@@ -1,0 +1,13 @@
+{
+  "name": "qmesh-wake-relay",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Blind, zero-content FCM wake relay for Quantum Chats (no usernames, no message bodies, no logs)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "firebase-admin": "^12.6.0"
+  }
+}
